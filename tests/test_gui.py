@@ -375,9 +375,17 @@ def test_basic_view_shows_issue_icons_inside_sequence_column(app, gui_demo, monk
             for item in snapshot.rows[1].evaluations
         ),
     )
-    clean_row = replace(snapshot.rows[0], key="seq:clean")
+    clean_row = replace(
+        snapshot.rows[0],
+        key="seq:clean",
+        evaluations=tuple(
+            {**item, "image_required": True, "image_status": "GREEN"}
+            for item in snapshot.rows[0].evaluations
+        ),
+    )
     reader = SimpleNamespace(snapshot=replace(
-        snapshot, rows=(parameter_row, artifact_row, warning_row, clean_row, snapshot.rows[3]),
+        snapshot, stale=False,
+        rows=(parameter_row, artifact_row, warning_row, clean_row, snapshot.rows[3]),
     ))
     reader.read = lambda *_: reader.snapshot
     window = MainWindow(gui_demo.config, reader=reader, refresh_interval_ms=60000)
@@ -397,7 +405,7 @@ def test_basic_view_shows_issue_icons_inside_sequence_column(app, gui_demo, monk
         assert issues(0) == [(False, "RED"), (True, "GRAY")]
         assert issues(1) == [(False, "GREEN"), (True, "RED")]
         assert issues(2) == [(False, "ORANGE"), (True, "ORANGE")]
-        assert issues(3) == [(False, "GREEN")]
+        assert issues(3) == [(False, "GREEN"), (True, "GREEN")]
         assert issues(4) == [(False, "GREEN")]
 
         def verify_badge_alignment():
@@ -484,7 +492,7 @@ def test_basic_view_shows_issue_icons_inside_sequence_column(app, gui_demo, monk
         assert issues(0) == [(False, "RED"), (True, "GRAY")]
         assert issues(1) == [(True, "RED")]
         assert issues(2) == [(True, "GRAY")]
-        assert issues(3) == []
+        assert issues(3) == [(True, "GRAY")]
         assert issues(4) == []
     finally:
         close_window(app, window)

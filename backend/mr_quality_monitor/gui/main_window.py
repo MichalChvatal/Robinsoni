@@ -567,10 +567,8 @@ class MainWindow(QMainWindow):
                     layer_status, text, tooltip = sequence_layer(
                         row, image=image, stale=self._row_stale(row)
                     )
-                    if layer_status in {"RED", "ORANGE"} or (
-                        not image and layer_status == "GREEN"
-                    ) or (
-                        image and layer_status == "GRAY"
+                    if layer_status in {"GREEN", "ORANGE", "RED"} or (
+                        image
                         and any(item.get("image_required", True) for item in row.evaluations)
                     ):
                         issues.append((image, layer_status))

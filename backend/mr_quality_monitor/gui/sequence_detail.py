@@ -51,7 +51,7 @@ class StatusDelegate(QStyledItemDelegate):
 
 
 class SequenceStatusDelegate(StatusDelegate):
-    """Show parameter and image issues as compact badges inside a single cell."""
+    """Show parameter and image statuses as compact badges inside a single cell."""
 
     def _badges(self, option, index):
         return [
