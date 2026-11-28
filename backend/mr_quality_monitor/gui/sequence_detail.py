@@ -38,6 +38,12 @@ from .view_data import MonitorRow, known, measured
 STATUS_ROLE = Qt.ItemDataRole.UserRole + 1
 ISSUES_ROLE = Qt.ItemDataRole.UserRole + 2
 BADGE_TOOLTIPS_ROLE = Qt.ItemDataRole.UserRole + 3
+GHOSTING_SCORE_TEXT = {
+    "GRAY": "Nelze posoudit",
+    "GREEN": "Nízké skóre",
+    "ORANGE": "Zvýšené skóre",
+    "RED": "Vysoké skóre",
+}
 
 
 class StatusDelegate(QStyledItemDelegate):
@@ -294,6 +300,15 @@ class SequenceDetail(QWidget):
             ]
             if alignment:
                 explanation += "\n\n" + "\n".join(dict.fromkeys(alignment))
+            ghosting = [
+                critical_description(check)
+                for result in row.evaluations
+                for check in result.get("checks", ())
+                if check.get("field") == "motion_ghosting"
+                and not check.get("affects_verdict", True)
+            ]
+            if ghosting:
+                explanation += "\n\n" + "\n".join(ghosting)
             if any(result.get("protocol_id") == "MOU_PROSTATE" for result in row.evaluations):
                 explanation += "\n\nObrazová kvalita se touto technickou kontrolou nehodnotí."
         if row and stale:
@@ -434,12 +449,23 @@ class SequenceDetail(QWidget):
             paths = dict.fromkeys(
                 path for _, member in group for path in member.get("paths", ())
             )
+            advisory_ghosting = (
+                check.get("field") == "motion_ghosting" and not check.get("affects_verdict", True)
+            )
+            status = check["status"]
+            expected = check.get("expected", {})
+            requirement = requirement_text(expected)
+            if advisory_ghosting:
+                requirement = (
+                    f"Orientační prahy {expected['max_ghost_ok']:g} / "
+                    f"{expected['max_ghost_crit']:g}"
+                )
             values = (
                 check.get("field") or check.get("rule_id", "Kontrola"),
                 reference,
                 display_value(check.get("actual")),
-                requirement_text(check.get("expected", {})),
-                STATUS_TEXT[check["status"]],
+                requirement,
+                GHOSTING_SCORE_TEXT[status] if advisory_ghosting else STATUS_TEXT[status],
                 reason_text(check["reason"]) + " · " + ", ".join(paths),
             )
             for column, text in enumerate(values):
@@ -447,7 +473,10 @@ class SequenceDetail(QWidget):
                 if column == 1 and uid_tooltip:
                     item.setToolTip(uid_tooltip)
                 self.checks.setItem(index, column, item)
-            color_item(self.checks.item(index, 4), check["status"])
+            color_item(
+                self.checks.item(index, 4), "ORANGE" if advisory_ghosting and status == "RED"
+                else status,
+            )
         self._filter_checks()
         fields = sorted({field for record in self.records for field in record.get("fields", {})})
         for field in fields:

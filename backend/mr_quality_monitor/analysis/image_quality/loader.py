@@ -42,6 +42,12 @@ def decode_dataset_pixels(
         floats = array("f", arr)
     else:
         floats = array("f", (val * slope + intercept for val in arr))
+    padding = getattr(dataset, "PixelPaddingValue", None)
+    padding_range = None
+    if padding is not None:
+        limit = getattr(dataset, "PixelPaddingRangeLimit", padding)
+        endpoints = array("f", (float(v) * slope + intercept for v in (padding, limit)))
+        padding_range = (min(endpoints), max(endpoints))
     return SlicePixels(
         sop_uid=str(getattr(dataset, "SOPInstanceUID", "")),
         rows=rows,
@@ -49,6 +55,7 @@ def decode_dataset_pixels(
         pixels=floats,
         phase_direction=phase_direction,
         slice_position_mm=slice_position_mm,
+        padding_range=padding_range,
     )
 
 

@@ -231,8 +231,109 @@ class LowSNRDetector(ArtifactDetector):
         )
 
 
+def _ghost_foreground(
+    grid: list[list[float]], background: float, contrast: float,
+    padding: tuple[float, float] | None,
+) -> list[list[bool]]:
+    height, width = len(grid), len(grid[0])
+    seed_level = background + 0.45 * contrast
+    tissue_level = background + 0.25 * contrast
+    eligible = [
+        [
+            value >= tissue_level and (padding is None or not padding[0] <= value <= padding[1])
+            for value in row
+        ]
+        for row in grid
+    ]
+    mask = [
+        [allowed and value >= seed_level for allowed, value in zip(row, pixels, strict=True)]
+        for row, pixels in zip(eligible, grid, strict=True)
+    ]
+    seeds = [(r, c) for r, row in enumerate(mask) for c, seeded in enumerate(row) if seeded]
+    # Retain dimmer tissue connected to the bright foreground. Isolated low-level
+    # signal can still be measured in the background ROIs.
+    while seeds:
+        r, c = seeds.pop()
+        for rr, cc in ((r - 1, c), (r + 1, c), (r, c - 1), (r, c + 1)):
+            if 0 <= rr < height and 0 <= cc < width and eligible[rr][cc] and not mask[rr][cc]:
+                mask[rr][cc] = True
+                seeds.append((rr, cc))
+    return mask
+
+
+def _ghost_background_patches(
+    grid: list[list[float]], mask: list[list[bool]], padding: tuple[float, float] | None,
+) -> list[float]:
+    """Sample background along the rows that intersect the foreground envelope."""
+    tile = 4
+    margin = 3
+    width = len(grid[0])
+    patches = []
+    for start in range(0, len(grid) - tile + 1, tile):
+        rows = grid[start:start + tile]
+        extents = []
+        for mask_row in mask[start:start + tile]:
+            foreground = [i for i, occupied in enumerate(mask_row) if occupied]
+            if foreground:
+                extents.append((foreground[0], foreground[-1]))
+        if len(extents) != tile:
+            continue
+        left = min(first for first, _ in extents)
+        right = max(last for _, last in extents)
+        for lower, upper in ((1, left - margin), (right + 1 + margin, width - 1)):
+            for column in range(lower, upper - tile + 1, tile):
+                values = [value for row in rows for value in row[column:column + tile]]
+                if padding is None or all(not padding[0] <= v <= padding[1] for v in values):
+                    patches.append(statistics.fmean(values))
+    return sorted(patches)
+
+
+def _ghosting_score(sl: SlicePixels) -> tuple[float | None, str]:
+    if sl.rows < 8 or sl.columns < 8:
+        return None, "image_too_small_for_motion"
+    if sl.phase_direction not in {"ROW", "COL"}:
+        return None, "ghosting_phase_direction_missing"
+
+    grid, _, _ = _subsample_grid(sl)
+    padding = sl.padding_range
+    values = sorted(
+        value for row in grid for value in row
+        if padding is None or not padding[0] <= value <= padding[1]
+    )
+    if len(values) < 64:
+        return None, "ghosting_background_insufficient"
+    background = values[(len(values) - 1) // 10]
+    foreground = values[95 * (len(values) - 1) // 100]
+    if foreground - background <= 1e-6:
+        return None, "ghosting_contrast_insufficient"
+
+    # Envelope estimate for ROI selection, not a segmentation of the prostate.
+    mask = _ghost_foreground(grid, background, foreground - background, padding)
+    along_rows = _ghost_background_patches(grid, mask, padding)
+    along_columns = _ghost_background_patches(
+        [list(column) for column in zip(*grid, strict=True)],
+        [list(column) for column in zip(*mask, strict=True)],
+        padding,
+    )
+    # DICOM ROW is along a row (vary the column index). COL varies the row index.
+    phase, control = (
+        (along_rows, along_columns) if sl.phase_direction == "ROW"
+        else (along_columns, along_rows)
+    )
+    if min(len(phase), len(control)) < 3:
+        return None, "ghosting_background_insufficient"
+
+    scale = foreground - statistics.median(control)
+    if scale <= 1e-6:
+        return None, "ghosting_contrast_insufficient"
+    # Compare equally sized patches using the same upper quantile in both directions.
+    phase_signal = phase[9 * (len(phase) - 1) // 10]
+    control_signal = control[9 * (len(control) - 1) // 10]
+    return max(0.0, (phase_signal - control_signal) / scale), ""
+
+
 class MotionGhostingDetector(ArtifactDetector):
-    """Detects phase-encoding ghosting and severe motion blurring."""
+    """Estimate phase-encoding ghosting in background outside the foreground envelope."""
 
     detector_id = "motion_ghosting"
     artifact_type = "motion_ghosting"
@@ -245,106 +346,60 @@ class MotionGhostingDetector(ArtifactDetector):
         thresholds: GhostingConfig | None = None,
     ):
         settings = thresholds or load_image_quality_config().motion_ghosting
-        self.max_ghost_ok = (
-            settings.max_ghost_ok if max_ghost_ok is None else max_ghost_ok
-        )
-        self.max_ghost_crit = (
-            settings.max_ghost_crit if max_ghost_crit is None else max_ghost_crit
-        )
+        self.max_ghost_ok = settings.max_ghost_ok if max_ghost_ok is None else max_ghost_ok
+        self.max_ghost_crit = settings.max_ghost_crit if max_ghost_crit is None else max_ghost_crit
 
     def detect(  # noqa: D102
         self, slices: tuple[SlicePixels, ...], *, role: str | None = None
     ) -> ArtifactFinding:
-        if not slices:
-            return ArtifactFinding(
-                self.detector_id,
-                self.artifact_type,
-                "GRAY",
-                "no_pixel_data",
-                None,
-                {"max_ghost_ok": self.max_ghost_ok, "max_ghost_crit": self.max_ghost_crit},
-            )
-        scores: list[tuple[int, float]] = []
-        for idx, sl in enumerate(slices):
-            if sl.rows < 8 or sl.columns < 8:
-                continue
-            grid, gh, gw = _subsample_grid(sl)
-            bg_mean, bg_std = _corner_stats(grid, gh, gw)
-            all_vals = sorted(val for row in grid for val in row)
-            p95 = all_vals[int(0.95 * (len(all_vals) - 1))] if all_vals else 0.0
-            scale = max(p95 - bg_mean, 1e-6)
-            # Measure peripheral energy along phase vs perpendicular edges (ghosting asymmetry)
-            # plus row/col periodic ripple outside central region.
-            band_h = max(2, gh // 10)
-            band_w = max(2, gw // 10)
-            row_border = [
-                abs(grid[r][c] - bg_mean)
-                for r in (*range(0, band_h), *range(gh - band_h, gh))
-                for c in range(band_w, gw - band_w)
-            ]
-            col_border = [
-                abs(grid[r][c] - bg_mean)
-                for r in range(band_h, gh - band_h)
-                for c in (*range(0, band_w), *range(gw - band_w, gw))
-            ]
-            row_energy = statistics.fmean(row_border) / scale if row_border else 0.0
-            col_energy = statistics.fmean(col_border) / scale if col_border else 0.0
-            if sl.phase_direction == "ROW":
-                ghost_ratio = max(0.0, row_energy - 0.5 * col_energy)
-            elif sl.phase_direction == "COL":
-                ghost_ratio = max(0.0, col_energy - 0.5 * row_energy)
-            else:
-                ghost_ratio = abs(row_energy - col_energy)
-            # Account for high corner noise relative to the foreground if ghosting wraps around.
-            if bg_std / scale > 0.18:
-                ghost_ratio = max(ghost_ratio, bg_std / scale)
-            scores.append((idx, ghost_ratio))
-
-        if not scores:
-            return ArtifactFinding(
-                self.detector_id,
-                self.artifact_type,
-                "GRAY",
-                "image_too_small_for_motion",
-                None,
-                {"max_ghost_ok": self.max_ghost_ok, "max_ghost_crit": self.max_ghost_crit},
-            )
-        max_score = round(max(val for _, val in scores), 4)
-        median_score = round(statistics.median(val for _, val in scores), 4)
-        crit_slices = tuple(idx for idx, val in scores if val > self.max_ghost_crit)
-        warn_slices = tuple(
-            idx for idx, val in scores if self.max_ghost_ok < val <= self.max_ghost_crit
-        )
         threshold = {"max_ghost_ok": self.max_ghost_ok, "max_ghost_crit": self.max_ghost_crit}
-        if len(crit_slices) >= max(2, len(scores) // 4) or median_score > self.max_ghost_crit:
-            return ArtifactFinding(
-                self.detector_id,
-                self.artifact_type,
-                "RED",
-                "motion_ghosting_detected",
-                median_score,
-                threshold,
-                crit_slices,
-                "Detekován pohybový artefakt (ghosting) — zvážit opakování sekvence",
-            )
-        if warn_slices or crit_slices:
-            return ArtifactFinding(
-                self.detector_id,
-                self.artifact_type,
-                "ORANGE",
-                "mild_motion_ghosting",
-                max_score,
-                threshold,
-                warn_slices or crit_slices,
-                "Mírné pohybové artefakty v obraze",
-            )
+        per_image = []
+        scores = []
+        for index, sl in enumerate(slices):
+            score, reason = _ghosting_score(sl)
+            if score is None:
+                status = "GRAY"
+            else:
+                scores.append(score)
+                if score > self.max_ghost_crit:
+                    status, reason = "RED", "ghosting_provisional_high"
+                elif score > self.max_ghost_ok:
+                    status, reason = "ORANGE", "ghosting_provisional_elevated"
+                else:
+                    status, reason = "GREEN", "ghosting_provisional_low"
+            per_image.append(ArtifactFinding(
+                self.detector_id, self.artifact_type, status, reason,
+                round(score, 4) if score is not None else None, threshold,
+                (index,) if status in {"RED", "ORANGE"} else (),
+                sop_uid=sl.sop_uid, affects_verdict=False,
+            ))
+
+        critical = tuple(i for i, item in enumerate(per_image) if item.status == "RED")
+        affected = tuple(
+            i for i, item in enumerate(per_image) if item.status in {"RED", "ORANGE"}
+        )
+        median = statistics.median(scores) if scores else None
+        # Grade the stack only if at least half of its slices support measurement.
+        if not slices:
+            status, reason = "GRAY", "no_pixel_data"
+        elif len(slices) == 1:
+            status, reason = per_image[0].status, per_image[0].reason
+        elif len(scores) * 2 < len(slices):
+            status, reason = "GRAY", "ghosting_slice_coverage_insufficient"
+        elif len(critical) >= max(2, (len(scores) + 3) // 4) or median > self.max_ghost_crit:
+            status, reason = "RED", "ghosting_provisional_high"
+        elif affected:
+            status, reason = "ORANGE", "ghosting_provisional_elevated"
+        else:
+            status, reason = "GREEN", "ghosting_provisional_low"
         return ArtifactFinding(
-            self.detector_id,
-            self.artifact_type,
-            "GREEN",
-            "no_motion_ghosting",
-            median_score,
-            threshold,
+            self.detector_id, self.artifact_type, status, reason,
+            round(median, 4) if median is not None else None, threshold, affected,
+            per_image=tuple(per_image), affects_verdict=False,
+            details={
+                "evaluated_slices": len(scores), "total_slices": len(slices),
+                "affected_slices": len(affected), "critical_slices": len(critical),
+            },
         )
 
 

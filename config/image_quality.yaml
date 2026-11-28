@@ -19,8 +19,9 @@ low_snr:
     localizer: {min_snr_ok: 3.0, min_snr_warn: 1.5}
 
 motion_ghosting:
-  max_ghost_ok: 0.25
-  max_ghost_crit: 0.42
+  # Provisional boundaries for the directional background score. Display only.
+  max_ghost_ok: 0.05
+  max_ghost_crit: 0.10
 
 slab_discontinuity:
   max_jump_ok: 0.40

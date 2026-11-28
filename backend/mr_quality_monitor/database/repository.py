@@ -637,6 +637,8 @@ class HistoryRepository:
                         threshold=check["expected"],
                         affected_slices=tuple(int(path[6:-1]) for path in check["paths"]),
                         action=check["action"],
+                        affects_verdict=check.get("affects_verdict", True),
+                        details=check.get("details"),
                         per_image=tuple(
                             ArtifactFinding(
                                 detector_id=detail["rule_id"].removeprefix("image:"),
@@ -644,6 +646,8 @@ class HistoryRepository:
                                 reason=detail["reason"], score=detail["actual"],
                                 threshold=detail["expected"], action=detail["action"],
                                 sop_uid=detail["sop_uid"],
+                                affects_verdict=detail.get("affects_verdict", True),
+                                details=detail.get("details"),
                             )
                             for detail in check.get("per_image", ())
                         ),

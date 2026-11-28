@@ -18,6 +18,7 @@ class SlicePixels:
     pixels: array
     phase_direction: str | None = None
     slice_position_mm: float | None = None
+    padding_range: tuple[float, float] | None = None
 
 
 @dataclass(frozen=True)
@@ -34,6 +35,8 @@ class ArtifactFinding:
     action: str = ""
     sop_uid: str | None = None
     per_image: tuple["ArtifactFinding", ...] = ()
+    affects_verdict: bool = True
+    details: dict | None = None
 
 
 class ArtifactDetector(ABC):

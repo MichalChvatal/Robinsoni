@@ -677,6 +677,10 @@ def test_image_findings_are_per_image_after_processing_and_finalization(
                         check for check in row.evaluations[0]["checks"] if check["field"] == field
                     )
                     assert {check["sop_uid"] for check in parent["per_image"]} == uids
+                    if field == "motion_ghosting":
+                        assert not parent["affects_verdict"]
+                        assert parent["details"]["total_slices"] == 3
+                        assert all(not check["affects_verdict"] for check in parent["per_image"])
                     indices = [
                         index for index in range(detail.checks.rowCount())
                         if detail.checks.item(index, 0).text() == field

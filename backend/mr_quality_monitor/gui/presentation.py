@@ -15,6 +15,14 @@ COLORS = {
     "GRAY": ("#edf0f4", "#536173"),
 }
 REASONS = {
+    "image_too_small_for_motion": "Ghosting nelze posoudit. Snímek je příliš malý.",
+    "ghosting_phase_direction_missing": "Ghosting nelze posoudit. Chybí směr fázového kódování.",
+    "ghosting_background_insufficient": "Ghosting nelze posoudit. Chybí dostatečné pozadí.",
+    "ghosting_contrast_insufficient": "Ghosting nelze posoudit. Kontrast je příliš nízký.",
+    "ghosting_slice_coverage_insufficient": "Ghosting série nelze posoudit z dostupných řezů.",
+    "ghosting_provisional_high": "Vysoké orientační skóre ghostingu",
+    "ghosting_provisional_elevated": "Zvýšené orientační skóre ghostingu",
+    "ghosting_provisional_low": "Nízké orientační skóre ghostingu",
     "image_skipped_parameter_error": "Obrazová kontrola vynechána kvůli chybě parametrů",
     "image_waiting_for_parameters": "Obrazová kontrola čeká na ověření parametrů",
     "no_previous_slice_for_slab_check": "První řez nemá předchozí řez pro porovnání návaznosti",
@@ -169,6 +177,7 @@ def sequence_layer(row, *, image: bool, stale: bool) -> tuple[str, str, str]:
     checks = [
         check for item in evaluations for check in item.get("checks", ())
         if check.get("rule_id", "").startswith("image:") == image
+        and check.get("affects_verdict", True)
         and check["status"] == status and status in {"RED", "ORANGE"}
     ]
     names = dict.fromkeys(
@@ -254,6 +263,18 @@ def critical_description(check: dict) -> str:
     name = PARAMETER_NAMES.get(field, field or "Kontrolovaný údaj")
     reason = check.get("reason")
     actual = check.get("actual")
+    if field == "motion_ghosting" and not check.get("affects_verdict", True):
+        text = reason_text(reason)
+        if details := check.get("details"):
+            if actual is not None:
+                text += f" • Medián hodnotitelných řezů {plain_value(actual)}"
+            text += (
+                f" • Hodnotitelné řezy {details['evaluated_slices']}/{details['total_slices']}"
+                f" • Nad orientačním prahem {details['affected_slices']}"
+            )
+        elif actual is not None:
+            text += f" ({plain_value(actual)})"
+        return text
     if field == "FieldOfView" and reason == "outside_requirement":
         constraint = (check.get("expected") or {}).get("constraint", {})
         if isinstance(actual, (tuple, list)) and len(actual) == 2:
@@ -354,7 +375,7 @@ def sequence_overview(row, statuses) -> str:
     findings = {}
     for evaluation in (*row.evaluations, {"checks": row.checks}):
         for check in evaluation.get("checks", ()):
-            if check.get("status") not in statuses:
+            if check.get("status") not in statuses or not check.get("affects_verdict", True):
                 continue
             message = critical_description(check)
             action = check.get("action") or ""

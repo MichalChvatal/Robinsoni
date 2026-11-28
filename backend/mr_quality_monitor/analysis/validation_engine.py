@@ -54,6 +54,8 @@ class CheckResult:
     paths: tuple[str, ...] = ()
     action: str = ""
     per_image: tuple["CheckResult", ...] = ()
+    affects_verdict: bool = True
+    details: dict | None = None
 
 
 @dataclass(frozen=True)
@@ -222,15 +224,20 @@ def evaluate(
                                 detail.status, detail.reason, detail.score, detail.threshold,
                                 sop_uid=detail.sop_uid,
                                 action=detail.action if detail.status != "GREEN" else "",
+                                affects_verdict=detail.affects_verdict,
+                                details=detail.details,
                             )
                             for detail in finding.per_image
                         ),
+                        affects_verdict=finding.affects_verdict,
+                        details=finding.details,
                     )
                 )
-            if image_findings:
-                image_status = aggregate(tuple(item.status for item in image_findings))
+            verdict_findings = tuple(item for item in image_findings if item.affects_verdict)
+            if verdict_findings:
+                image_status = aggregate(tuple(item.status for item in verdict_findings))
                 clinical_quality_evaluated = protocol.mode == "CLINICAL" and any(
-                    item.status != "GRAY" for item in image_findings
+                    item.status != "GRAY" for item in verdict_findings
                 )
         if definition.completion.mode == "expected_count":
             identities = {
@@ -262,7 +269,9 @@ def evaluate(
             completeness = "GREEN"
         else:
             reasons.append("completion_not_confirmed")
-        reasons.extend(check.reason for check in checks if check.status != "GREEN")
+        reasons.extend(
+            check.reason for check in checks if check.affects_verdict and check.status != "GREEN"
+        )
     if not image_required:
         reasons.append(
             "image_not_requested_in_demo" if protocol.mode == "DEMO" else "image_not_required"

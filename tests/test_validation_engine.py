@@ -13,6 +13,7 @@ from mr_quality_monitor.analysis.image_quality.base import (
 )
 from mr_quality_monitor.analysis.image_quality.detectors import (
     LowSNRDetector,
+    MotionGhostingDetector,
     _corner_stats,
     _snr_background,
     _subsample_grid,
@@ -31,6 +32,56 @@ from pydicom.uid import generate_uid
 
 NOW = datetime(2026, 11, 27, 12, tzinfo=UTC)
 CONFIRMED = CompletionEvidence(source="synthetic-test", reference="test-approval-1")
+
+
+@pytest.mark.parametrize("phase", ["ROW", "COL"])
+def test_ghosting_detects_shifted_signal_in_the_dicom_phase_axis(phase):
+    rng = Random(11)
+    grid = [
+        [
+            rng.uniform(2, 4)
+            + (100 if 24 <= r < 68 and 20 <= c < 52 else 0)
+            + (20 if 24 <= r < 68 and 60 <= c < 92 else 0)
+            for c in range(96)
+        ]
+        for r in range(96)
+    ]
+    if phase == "COL":
+        grid = list(zip(*grid, strict=True))
+    image = SlicePixels(
+        "shifted", 96, 96, array("f", (v for row in grid for v in row)), phase_direction=phase,
+    )
+    detector = MotionGhostingDetector()
+    finding = detector.detect((image,))
+    assert finding.status == "RED" and finding.score == pytest.approx(0.2, abs=0.015)
+    assert finding.affected_slices == (0,)
+    assert not finding.affects_verdict
+    perpendicular = replace(image, phase_direction="COL" if phase == "ROW" else "ROW")
+    assert detector.detect((perpendicular,)).status == "GREEN"
+
+
+def test_ghosting_abstains_for_cropped_anatomy_padding_and_missing_phase():
+    detector = MotionGhostingDetector()
+    cropped = SlicePixels("cropped", 100, 100, array("f", (
+        (30 if r < 8 or r >= 92 else 100) if 17 <= c < 83 else 0
+        for r in range(100) for c in range(100)
+    )), phase_direction="ROW")
+    clean = SlicePixels("clean", 96, 96, array("f", (
+        100 if 24 <= r < 68 and 20 <= c < 52 else 0 for r in range(96) for c in range(96)
+    )), phase_direction="ROW")
+    padded = replace(clean, sop_uid="padded", padding_range=(0, 0))
+    unknown_phase = replace(clean, sop_uid="unknown", phase_direction=None)
+    finding = detector.detect((cropped, clean, padded, unknown_phase))
+    assert finding.status == "GRAY" and finding.reason == "ghosting_slice_coverage_insufficient"
+    assert finding.details == {
+        "evaluated_slices": 1, "total_slices": 4, "affected_slices": 0, "critical_slices": 0,
+    }
+    assert [(item.sop_uid, item.reason, item.score) for item in finding.per_image] == [
+        ("cropped", "ghosting_background_insufficient", None),
+        ("clean", "ghosting_provisional_low", 0),
+        ("padded", "ghosting_contrast_insufficient", None),
+        ("unknown", "ghosting_phase_direction_missing", None),
+    ]
 
 
 def test_snr_distinguishes_clean_air_from_cropped_tissue():
@@ -143,6 +194,19 @@ def test_green_metadata_only_demo_has_details(images, protocol_data):
     assert evaluation.completion_details["actual_members"] == 3
     assert evaluation.protocol_sha256 == snapshot(protocol_data).sha256
     json.dumps(evaluation.to_dict(), allow_nan=False)
+
+
+def test_advisory_ghosting_is_reported_without_changing_image_verdict(images, protocol_data):
+    protocol_data["sequences"][0]["image_required"] = True
+    ghosting = ArtifactFinding(
+        "motion_ghosting", "motion_ghosting", "RED", "ghosting_provisional_high",
+        0.2, {}, affects_verdict=False,
+    )
+    snr = ArtifactFinding("low_snr", "low_snr", "GREEN", "snr_acceptable", 10, {})
+    evaluation = result(images, protocol_data, image_findings=(ghosting, snr))
+    assert evaluation.image_status == evaluation.status == "GREEN"
+    check = next(check for check in evaluation.checks if check.rule_id == "image:motion_ghosting")
+    assert check.status == "RED" and not check.affects_verdict
 
 
 def test_parameter_error_blocks_image_results_for_all_repeated_acquisitions(images, protocol_data):
