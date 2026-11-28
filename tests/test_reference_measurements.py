@@ -5,6 +5,7 @@ import os
 import subprocess
 import sys
 from io import BytesIO
+from math import isfinite
 from pathlib import Path
 from threading import Event
 from zipfile import ZipFile
@@ -135,15 +136,23 @@ def test_prostate_profile_recognizes_mr50000_and_builds_plan(tmp_path, pirads):
     )
     config = tmp_path / "app.yml"
     config.write_text(
-        json.dumps({"storage_root": ".", "single_active_study": True}), encoding="utf-8"
+        json.dumps({
+            "storage_root": ".",
+            "single_active_study": True,
+            "image_quality_path": str(Path("config/image_quality.yaml").resolve()),
+        }),
+        encoding="utf-8",
     )
     archive_path = required(DATA / "DICOMDIR_MR50000_ukazka_jednoho_mereni.zip")
     storage = Storage(tmp_path, 0, single_active_study=True)
+    instance_by_uid = {}
     try:
         with ZipFile(archive_path) as archive:
             for name in archive.namelist():
                 if "/DATA/DICOM/" in name and not name.endswith("/"):
                     image = dcmread(BytesIO(archive.read(name)))
+                    if image.SeriesDescription in {"t2_tse_cor", "t2_tse_tra"}:
+                        instance_by_uid[str(image.SOPInstanceUID)] = int(image.InstanceNumber)
                     storage.receive(
                         image, str(image.file_meta.TransferSyntaxUID), "MR_TEST", "127.0.0.1"
                     )
@@ -173,6 +182,24 @@ def test_prostate_profile_recognizes_mr50000_and_builds_plan(tmp_path, pirads):
             "seq:T2_AXIAL": 26, "seq:T2_CORONAL": 24, "seq:T2_SAGITTAL": 28,
             "seq:DWI_ADC": 26, "seq:DWI_HIGH_B": 26, "seq:DCE_T1": 0,
         }
+        rows = {row.key: row for row in view.rows}
+        for sequence_id, expected_count in (("T2_AXIAL", 26), ("T2_CORONAL", 24)):
+            snr = next(
+                check for item in rows[f"seq:{sequence_id}"].evaluations
+                for check in item["checks"] if check["rule_id"] == "image:low_snr"
+            )
+            limits = {"min_snr_ok": 5.0, "min_snr_warn": 3.0}
+            assert snr["expected"] == limits
+            assert snr["status"] == "GREEN" and snr["actual"] > 5.0
+            assert len(snr["per_image"]) == expected_count
+            scores = {}
+            for check in snr["per_image"]:
+                assert check["expected"] == limits and check["status"] == "GREEN"
+                assert isfinite(check["actual"]) and check["actual"] > 5.0
+                scores[instance_by_uid[check["sop_uid"]]] = check["actual"]
+            assert set(scores) == set(range(1, expected_count + 1))
+            if sequence_id == "T2_CORONAL":
+                assert all(scores[instance] > 15.0 for instance in range(13, 23))
         with open_worker(tmp_path, snapshot) as worker:
             worker.history.finalize_current(view.study_uid, view.branch_id, actor="reference_test")
         closed = MonitorReader(tmp_path, single_active_study=True).read()
@@ -192,7 +219,12 @@ def test_legacy_prostate_protocol_on_mr50000(tmp_path, omit_low_b):
     protocol = load_protocol(protocol_path)
     config_path = tmp_path / "app.yaml"
     config_path.write_text(
-        json.dumps({"storage_root": ".", "single_active_study": True}), encoding="utf-8"
+        json.dumps({
+            "storage_root": ".",
+            "single_active_study": True,
+            "image_quality_path": str(Path("config/image_quality.yaml").resolve()),
+        }),
+        encoding="utf-8",
     )
     archive_path = required(DATA / "DICOMDIR_MR50000_ukazka_jednoho_mereni.zip")
     store = Storage(tmp_path, 0, single_active_study=True)
@@ -252,6 +284,13 @@ def test_legacy_prostate_protocol_on_mr50000(tmp_path, omit_low_b):
             check["rule_id"] for item in rows["seq:T2_TRA"].evaluations
             for check in item["checks"] if check["rule_id"].startswith("image:")
         } == {"image:low_snr", "image:motion_ghosting", "image:slab_discontinuity"}
+        axial_snr = next(
+            check for item in rows["seq:T2_TRA"].evaluations for check in item["checks"]
+            if check["rule_id"] == "image:low_snr"
+        )
+        assert axial_snr["actual"] > 0
+        assert len(axial_snr["per_image"]) == 26
+        assert all(check["actual"] > 0 for check in axial_snr["per_image"])
         low_b_checks = [
             check
             for item in rows["seq:DWI_LOW_B"].evaluations

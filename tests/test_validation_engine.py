@@ -1,10 +1,22 @@
 import json
+from array import array
 from copy import deepcopy
 from dataclasses import replace
 from datetime import UTC, datetime
+from random import Random
 
 import pytest
-from mr_quality_monitor.analysis.image_quality.base import ArtifactFinding
+from mr_quality_monitor.analysis.image_quality.base import (
+    ArtifactFinding,
+    DetectorRegistry,
+    SlicePixels,
+)
+from mr_quality_monitor.analysis.image_quality.detectors import (
+    LowSNRDetector,
+    _corner_stats,
+    _snr_background,
+    _subsample_grid,
+)
 from mr_quality_monitor.analysis.sequence_identifier import identify
 from mr_quality_monitor.analysis.series_aggregator import group_acquisitions
 from mr_quality_monitor.analysis.validation_engine import (
@@ -19,6 +31,71 @@ from pydicom.uid import generate_uid
 
 NOW = datetime(2026, 11, 27, 12, tzinfo=UTC)
 CONFIRMED = CompletionEvidence(source="synthetic-test", reference="test-approval-1")
+
+
+def test_snr_distinguishes_clean_air_from_cropped_tissue():
+    def image_with_corners(low, high):
+        rng = Random(17)
+        return SlicePixels("test", 64, 64, array("f", (
+            rng.uniform(low, high) if (r < 8 or r >= 56) and (c < 8 or c >= 56)
+            else rng.uniform(95, 105)
+            for r in range(64) for c in range(64)
+        )))
+
+    cropped = image_with_corners(20, 50)
+    grid, height, width = _subsample_grid(cropped)
+    values = sorted(cropped.pixels)
+    upper_decile = values[len(values) * 9 // 10]
+    mean, noise = _corner_stats(grid, height, width)
+    assert mean + 3 * noise < upper_decile  # The previous corner gate accepted tissue here.
+    assert _snr_background(grid, height, width, 0.2 * upper_decile) is None
+    detector = LowSNRDetector()
+    assert detector.detect((cropped,)).score > 15
+
+    clean = image_with_corners(1, 3)
+    grid, height, width = _subsample_grid(clean)
+    assert _snr_background(grid, height, width, 20) is not None
+    assert detector.detect((clean,)).score > 100
+
+
+def test_snr_rejects_padding_boundary_and_tracks_noisy_slice():
+    padded = SlicePixels("padding", 64, 64, array("f", (
+        100 if 8 <= r < 56 and 8 <= c < 56 else (15 if c >= 6 else 0)
+        for r in range(64) for c in range(64)
+    )))
+    grid, height, width = _subsample_grid(padded)
+    assert _snr_background(grid, height, width, 20) is None
+
+    rng = Random(23)
+    noisy = SlicePixels("noise", 64, 64, array("f", (
+        rng.expovariate(0.1) for _ in range(64 * 64)
+    )))
+    (finding,) = DetectorRegistry((LowSNRDetector(),)).evaluate((padded, noisy))
+    assert finding.status == "RED" and 0 < finding.score < 5
+    assert finding.affected_slices == (1,)
+    first, second = finding.per_image
+    assert (first.sop_uid, first.status, first.reason, first.score) == (
+        "padding", "GRAY", "snr_unavailable", None,
+    )
+    assert (second.sop_uid, second.status, second.score) == ("noise", "RED", finding.score)
+
+
+@pytest.mark.parametrize(
+    "pirads,legacy",
+    [("t2w_axial", "t2w_tra"), ("t2w_coronal", "t2w_cor"), ("t2w_sagittal", "t2w_sag")],
+)
+def test_snr_threshold_aliases_preserve_explicit_roles_and_default(pirads, legacy):
+    configured = LowSNRDetector()
+    assert configured.detect((), role=pirads).threshold == {
+        "min_snr_ok": 5, "min_snr_warn": 3,
+    }
+    assert configured.detect((), role=legacy).threshold == configured.detect(
+        (), role=pirads
+    ).threshold
+    custom = LowSNRDetector(role_thresholds={pirads: (12, 9), legacy: (7, 4)})
+    assert custom.detect((), role=pirads).threshold == {"min_snr_ok": 12, "min_snr_warn": 9}
+    assert custom.detect((), role=legacy).threshold == {"min_snr_ok": 7, "min_snr_warn": 4}
+    assert custom.detect((), role="unknown").threshold == {"min_snr_ok": 8, "min_snr_warn": 5}
 
 
 @pytest.fixture

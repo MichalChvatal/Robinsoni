@@ -7,8 +7,8 @@ from pathlib import Path
 from .base import ArtifactDetector, ArtifactFinding, DetectorRegistry, SlicePixels
 from .quality_config import (
     GhostingConfig,
-    SNRConfig,
     SlabConfig,
+    SNRConfig,
     load_image_quality_config,
 )
 
@@ -46,11 +46,79 @@ def _foreground_values(grid: list[list[float]], threshold: float) -> list[float]
     return [val for row in grid for val in row if val > threshold]
 
 
+def _snr_background(
+    grid: list[list[float]], height: int, width: int, background_ceiling: float
+) -> tuple[float, float] | None:
+    """Select a representative patch of low-intensity, locally varying background."""
+    patch_height = max(4, height // 16)
+    patch_width = max(4, width // 16)
+    # Each patch has at least 16 samples. Assess patches separately so a
+    # difference in intensity between corners cannot inflate the noise estimate.
+    row_starts = (0, height - patch_height)
+    col_starts = (0, width - patch_width)
+    if height >= 32:
+        row_starts += (patch_height, height - 2 * patch_height)
+    if width >= 32:
+        col_starts += (patch_width, width - 2 * patch_width)
+    candidates = []
+    for row_start in row_starts:
+        for col_start in col_starts:
+            patch = [
+                row[col_start:col_start + patch_width]
+                for row in grid[row_start:row_start + patch_height]
+            ]
+            values = [value for row in patch for value in row]
+            if max(values) > background_ceiling:
+                continue
+            noise = statistics.pstdev(values)
+            if noise <= 1e-6:
+                continue
+            # A boundary or gradient can have a large patch deviation
+            # even when most neighboring samples are nearly identical.
+            neighbor_differences = [
+                abs(value - neighbor)
+                for first, second in zip(patch, patch[1:])
+                for column, value in enumerate(first[:-1])
+                for neighbor in (first[column + 1], second[column])
+            ]
+            if statistics.median(neighbor_differences) >= 0.5 * noise:
+                candidates.append((statistics.fmean(values), noise))
+    if not candidates:
+        return None
+    candidates.sort(key=lambda stats: stats[1])
+    return candidates[len(candidates) // 2]
+
+
+def _foreground_snr(sl: SlicePixels, signal_floor: float, signal: float) -> float | None:
+    """Estimate SNR from local foreground variation when corners are unusable."""
+    pixels, cols = sl.pixels, sl.columns
+    differences = []
+    # Sample across the slice, but compare native neighbors one pixel apart.
+    for r in range(0, sl.rows - 1, max(1, sl.rows // 96)):
+        for c in range(0, cols - 1, max(1, cols // 96)):
+            index = r * cols + c
+            value = pixels[index]
+            if value >= signal_floor:
+                for neighbor in (pixels[index + 1], pixels[index + cols]):
+                    if neighbor >= signal_floor:
+                        differences.append(abs(value - neighbor))
+    if len(differences) < 16:
+        return None
+    # For independent Gaussian noise, median |X - Y| is about 0.954 times sigma.
+    noise = statistics.median(differences) / 0.9538725524
+    return signal / noise if noise > 1e-6 else None
+
+
 class LowSNRDetector(ArtifactDetector):
     """Detects degraded signal-to-noise ratio across slices."""
 
     detector_id = "low_snr"
     artifact_type = "low_snr"
+    _ROLE_ALIASES = {
+        "t2w_axial": "t2w_tra",
+        "t2w_coronal": "t2w_cor",
+        "t2w_sagittal": "t2w_sag",
+    }
 
     def __init__(
         self,
@@ -75,6 +143,13 @@ class LowSNRDetector(ArtifactDetector):
     def detect(  # noqa: D102
         self, slices: tuple[SlicePixels, ...], *, role: str | None = None
     ) -> ArtifactFinding:
+        role_key = (role or "").lower()
+        if role_key not in self._role_thresholds:
+            role_key = self._ROLE_ALIASES.get(role_key, role_key)
+        ok_lim, warn_lim = self._role_thresholds.get(
+            role_key, (self.min_snr_ok, self.min_snr_warn)
+        )
+        threshold = {"min_snr_ok": ok_lim, "min_snr_warn": warn_lim}
         if not slices:
             return ArtifactFinding(
                 self.detector_id,
@@ -82,65 +157,55 @@ class LowSNRDetector(ArtifactDetector):
                 "GRAY",
                 "no_pixel_data",
                 None,
-                {"min_snr_ok": self.min_snr_ok, "min_snr_warn": self.min_snr_warn},
+                threshold,
             )
-        # Apply per-role threshold if available, else fall back to global defaults.
-        role_key = (role or "").lower()
-        if role_key in self._role_thresholds:
-            ok_lim, warn_lim = self._role_thresholds[role_key]
-        else:
-            ok_lim, warn_lim = self.min_snr_ok, self.min_snr_warn
 
         snrs: list[tuple[int, float]] = []
+        has_eligible_slice = False
         for idx, sl in enumerate(slices):
             if sl.rows < 8 or sl.columns < 8:
                 continue
+            has_eligible_slice = True
             grid, gh, gw = _subsample_grid(sl)
-            bg_mean, bg_std = _corner_stats(grid, gh, gw)
-            fg = _foreground_values(grid, bg_mean + 3.0 * max(bg_std, 1e-3))
-            if not fg:
-                snrs.append((idx, 0.0))
+            signal_values = sorted(val for row in grid for val in row if val > 0)
+            if not signal_values:
                 continue
-            fg_mean = statistics.fmean(fg)
-            # If corners are strictly noiseless (e.g. masked background std == 0), estimate
-            # local noise floor from interior low-variance differences.
-            noise = bg_std
-            if noise <= 1e-6:
-                diffs = [
-                    abs(grid[r][c] - grid[r][c - 1])
-                    for r in range(1, gh - 1)
-                    for c in range(1, gw - 1)
-                    if grid[r][c] <= bg_mean + 1e-3
-                ]
-                noise = statistics.fmean(diffs) if diffs else 0.0
-            if noise <= 1e-6:
-                # Uniform noiseless synthetic image with nonzero foreground -> high SNR.
-                snr = 100.0 if fg_mean > 0 else 0.0
+            upper_decile = signal_values[len(signal_values) * 9 // 10]
+            # Require the entire patch to be dim compared with foreground.
+            background_ceiling = 0.2 * upper_decile
+            background = _snr_background(grid, gh, gw, background_ceiling)
+            if background is not None and background[0] + 3.0 * background[1] < upper_decile:
+                bg_mean, bg_std = background
+                fg_threshold = max(background_ceiling, bg_mean + 3.0 * bg_std)
+                fg_mean = statistics.fmean(_foreground_values(grid, fg_threshold))
+                snr = (fg_mean - bg_mean) / bg_std
             else:
-                snr = max(0.0, (fg_mean - bg_mean) / noise)
-            snrs.append((idx, snr))
+                foreground = signal_values[len(signal_values) * 3 // 4:]
+                snr = _foreground_snr(sl, foreground[0], statistics.median(foreground))
+            if snr is not None:
+                snrs.append((idx, snr))
 
         if not snrs:
             return ArtifactFinding(
                 self.detector_id,
                 self.artifact_type,
                 "GRAY",
-                "image_too_small_for_snr",
+                "snr_unavailable" if has_eligible_slice else "image_too_small_for_snr",
                 None,
-                {"min_snr_ok": ok_lim, "min_snr_warn": warn_lim},
+                threshold,
             )
 
-        median_snr = round(statistics.median(val for _, val in snrs), 2)
+        median_snr = statistics.median(val for _, val in snrs)
+        score = round(median_snr, 2)
         low_slices = tuple(idx for idx, val in snrs if val < warn_lim)
         warn_slices = tuple(idx for idx, val in snrs if warn_lim <= val < ok_lim)
-        threshold = {"min_snr_ok": ok_lim, "min_snr_warn": warn_lim}
         if median_snr < warn_lim or len(low_slices) > max(1, len(snrs) // 3):
             return ArtifactFinding(
                 self.detector_id,
                 self.artifact_type,
                 "RED",
                 "snr_critically_low",
-                median_snr,
+                score,
                 threshold,
                 low_slices,
                 "Nízký poměr signál/šum (SNR) — zopakovat sekvenci nebo zkontrolovat cívky",
@@ -151,7 +216,7 @@ class LowSNRDetector(ArtifactDetector):
                 self.artifact_type,
                 "ORANGE",
                 "snr_reduced",
-                median_snr,
+                score,
                 threshold,
                 warn_slices or low_slices,
                 "Snížené SNR — ověřit diagnostickou hodnotu",
@@ -161,7 +226,7 @@ class LowSNRDetector(ArtifactDetector):
             self.artifact_type,
             "GREEN",
             "snr_acceptable",
-            median_snr,
+            score,
             threshold,
         )
 
