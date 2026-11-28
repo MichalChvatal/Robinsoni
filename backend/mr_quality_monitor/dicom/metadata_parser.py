@@ -30,6 +30,8 @@ FIELDS: dict[str, FieldSpec] = {
             "IssuerOfPatientID",
             "StudyDate",
             "StudyTime",
+            "AcquisitionDate",
+            "AcquisitionTime",
             "AccessionNumber",
             "SeriesDescription",
             "ProtocolName",
@@ -60,6 +62,7 @@ FIELDS: dict[str, FieldSpec] = {
         name: F("text", count=None)
         for name in (
             "ImageType",
+            "FrameType",
             "ScanningSequence",
             "SequenceVariant",
             "SoftwareVersions",
@@ -83,7 +86,9 @@ FIELDS: dict[str, FieldSpec] = {
     "ImageOrientationPatient": F("float", count=6),
     "OrientationLabel": F("text"),
     "DiffusionGradientOrientation": F("float", count=3),
+    "DiffusionImageKind": F("text"),
     "DiffusionBValue": F("float", "s/mm2"),
+    "TemporalPositionTimeOffset": F("float", "s"),
     "PrivateDiffusionBValue": F("float", "s/mm2"),
     "SliceGap": F("float", "mm"),
     "PhaseResolution": F("float", "mm"),
@@ -115,6 +120,7 @@ FIELDS: dict[str, FieldSpec] = {
 # A deliberately explicit supported subset, not recursive first-match tag searching.
 # EchoTime is normalized from EffectiveEchoTime in the enhanced MR echo macro.
 FUNCTIONAL_PATHS = {
+    "FrameType": ("MRImageFrameTypeSequence", "FrameType"),
     "RepetitionTime": ("MRTimingAndRelatedParametersSequence", "RepetitionTime"),
     "FlipAngle": ("MRTimingAndRelatedParametersSequence", "FlipAngle"),
     "EchoTime": ("MREchoSequence", "EffectiveEchoTime"),
@@ -130,6 +136,7 @@ FUNCTIONAL_PATHS = {
         "DiffusionGradientOrientation",
     ),
     "TemporalPositionIndex": ("FrameContentSequence", "TemporalPositionIndex"),
+    "TemporalPositionTimeOffset": ("TemporalPositionSequence", "TemporalPositionTimeOffset"),
 }
 IDENTIFIERS = {"PatientID", "PatientName", "IssuerOfPatientID", "AccessionNumber"}
 DERIVED_FIELDS = {
@@ -138,6 +145,7 @@ DERIVED_FIELDS = {
     "FieldOfView",
     "PhaseResolution",
     "FrequencyResolution",
+    "DiffusionImageKind",
 }
 # Keep FOV precision at 0.01 mm so insignificant sub-hundredth-mm differences
 # do not fail protocol limits expressed at whole-mm precision.
@@ -281,6 +289,34 @@ def _populate_derived_fields(fields: dict[str, MetadataValue]) -> None:
         item = fields.get(name)
         return item.value if item and item.state == "known" else None
 
+    for keyword in ("FrameType", "ImageType"):
+        image_type = _known(keyword)
+        if image_type is None:
+            continue
+        tokens = {value.strip().upper() for value in image_type}
+        if "ADC" in tokens:
+            kind = "ADC"
+        elif tokens.intersection({"DIFFUSION_ANISO", "DIFFUSION MAP", "DIFFUSION_ATTNTD"}):
+            kind = "OTHER"
+        elif tokens.intersection({"DIFFUSION", "DIFFUSION_ISO", "TRACEW"}) or (
+            "ORIGINAL" in tokens and _known("DiffusionBValue") is not None
+        ):
+            kind = "DWI"
+        else:
+            continue
+        fields["DiffusionImageKind"] = normalize(
+            FIELDS["DiffusionImageKind"],
+            (Evidence(f"derived:{keyword}", "00000000", (kind,), parser="derived/1"),),
+        )
+        break
+    else:
+        if _known("FrameType") or _known("ImageType"):
+            fields["DiffusionImageKind"] = normalize(
+                FIELDS["DiffusionImageKind"],
+                (Evidence("derived:ImageType/FrameType", "00000000", ("OTHER",),
+                          parser="derived/1"),),
+            )
+
     rows, cols = _known("Rows"), _known("Columns")
     spacing = _known("PixelSpacing")
     if (
@@ -408,6 +444,7 @@ def parse_dataset(
                 "PhaseResolution",
                 "FrequencyResolution",
                 "PatientBMI",
+                "DiffusionImageKind",
             }:
                 fields[keyword] = MetadataValue(None, spec.unit, "missing", reason="not_available")
                 continue

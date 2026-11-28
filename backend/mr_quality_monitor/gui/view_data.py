@@ -467,6 +467,7 @@ class MonitorReader:
             "fallback_group": "Kontrola náhradní sekvence",
             "geometry_alignment": "Geometrická shoda sekvencí",
             "anatomical_coverage": "Anatomické pokrytí",
+            "dynamic_timing": "Časový krok a délka DCE",
         }
         for check in payload.get("study_checks", ()):
             rows.append(

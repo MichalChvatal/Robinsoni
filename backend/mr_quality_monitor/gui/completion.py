@@ -97,6 +97,10 @@ def examination_completion(
         valid = set(check.get("details", {}).get("valid_sequences", ()))
         shortfall = rule["min_valid_count"] - len(valid)
         if shortfall <= 0:
+            preferred = rule.get("preferred_sequence_id")
+            if preferred and check.get("reason") == "preferred_sequence_missing_or_invalid":
+                detail = f"Preferovaná rovina chybí nebo nevyhovuje: {by_id[preferred].name}"
+                (unmet if check["status"] == "RED" else warnings).append(detail)
             continue
         remaining = [
             by_id[item["sequence_id"]]
@@ -123,6 +127,13 @@ def examination_completion(
             unmet.append("Kritická odchylka v geometrickém zarovnání sekvencí.")
         elif targets and check.get("status") in {None, "GRAY"}:
             pending.append("Čeká na ověření geometrického zarovnání sekvencí.")
+
+    for rule in study_rules.get("dynamic_timing", ()):
+        status = checks.get(rule["rule_id"], {}).get("status")
+        if status == "RED":
+            unmet.append("Časový krok nebo délka DCE nesplňuje požadavek.")
+        elif status != "GREEN" and by_id[rule["sequence_id"]].evaluations:
+            pending.append("Čeká na ověření časového kroku a délky DCE.")
 
     if stale:
         pending.append("Čeká na zpracování přijatých snímků.")

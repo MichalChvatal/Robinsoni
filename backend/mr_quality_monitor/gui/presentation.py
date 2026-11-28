@@ -46,6 +46,9 @@ REASONS = {
     "group_min_valid_not_met": "Není splněn minimální počet platných akvizic",
     "fallback_sequence_used": "Použita záložní sekvence (primární nedostupná)",
     "geometry_alignment_mismatch": "Nesouhlasí geometrické zarovnání sekvencí",
+    "dynamic_timing_outside": "Časový krok nebo délka DCE nesplňuje požadavek",
+    "dynamic_timing_unverified": "Časový krok a délku DCE zatím nelze ověřit",
+    "dynamic_timing_verified": "Časový krok a délka DCE splňují požadavek",
     "prostate_coverage_incomplete": "Pokrytí prostaty je neúplné",
     "segmentation_mask_bounds_unavailable": "Rozsah prostaty ze segmentační masky není ověřen",
     "clinical_requirements_passed": "Klinické požadavky splněny",
@@ -87,7 +90,7 @@ def requirement_text(rule: dict) -> str:
     constraint = rule.get("constraint", {})
     kind = constraint.get("kind")
     unit = " " + rule["unit"] if rule.get("unit") else ""
-    if kind == "limit":
+    if kind in {"limit", "exclusive_limit"}:
         return plain_requirement(rule)
     if kind == "exact":
         return "= " + display_value(constraint["value"]) + unit
@@ -220,6 +223,9 @@ def plain_requirement(rule: dict) -> str:
     unit = f" {rule['unit']}" if rule.get("unit") else ""
     if kind == "limit":
         qualifier = "nejvýše" if constraint["bound"] == "maximum" else "nejméně"
+        return f"{qualifier} {plain_value(constraint['value'])}{unit}"
+    if kind == "exclusive_limit":
+        qualifier = "méně než" if constraint["bound"] == "maximum" else "více než"
         return f"{qualifier} {plain_value(constraint['value'])}{unit}"
     if kind == "range":
         return (

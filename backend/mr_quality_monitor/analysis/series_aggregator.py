@@ -139,6 +139,8 @@ def group_acquisitions(
         }
         if "PrivateDiffusionBValue" in record.fields:
             dimensions["SequenceName"] = record.known("SequenceName")
+        if (frame_type := record.known("FrameType")) is not None:
+            dimensions["FrameType"] = frame_type
         if issues:
             dimensions["isolated_record"] = (identity[0], identity[1], index)
         key = hashlib.sha256(json.dumps(dimensions, sort_keys=True).encode()).hexdigest()

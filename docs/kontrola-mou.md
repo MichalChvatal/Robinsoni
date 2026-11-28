@@ -2,7 +2,15 @@
 
 Tento návod popisuje referenční technické zkoušky se starším profilem
 `tests/fixtures/protocols/mou_prostate.yaml` v režimu DEMO. Běžné spuštění
-používá `config/protocols/prostate_pirads_v2_1.yaml`. Dříve založená vyšetření
+používá `config/protocols/prostate_pirads_v2_1.yaml` s kritérii pracoviště MOÚ.
+V tomto profilu se číselné limity T2W kontrolují u TRA. Pro celé vyšetření
+jsou potřeba dvě vyhovující roviny T2W a čtyři pojmenované sady DWI včetně
+mapy ADC. COR a SAG mohou splnit požadavek na dvě roviny s upozorněním
+na chybějící či nevyhovující TRA. Série `AA_Prostate_Segm` a
+`AA_Prostate_Segm_MASK` jsou volitelné podklady pro ruční kontrolu oblasti
+zájmu.
+
+Dříve založená vyšetření
 mají verzi protokolu uloženou v historii. Pro zopakování stejného archivu
 pod jiným protokolem použijte samostatné testovací úložiště.
 

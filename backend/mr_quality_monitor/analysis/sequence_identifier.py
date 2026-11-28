@@ -57,12 +57,17 @@ class Identification:
 
 def identify(group: AcquisitionGroup, protocol: Protocol) -> Identification:
     candidates = []
+    preferred = []
     for sequence in protocol.sequences:
         evidence = []
         decisions = set()
+        preferred_decisions = set()
         for record in group.members:
             alternatives = set()
-            predicates = sequence.identifiers + sequence.any_identifiers
+            predicates = (
+                sequence.identifiers + sequence.any_identifiers + sequence.preferred_identifiers
+            )
+            preferred_start = len(sequence.identifiers) + len(sequence.any_identifiers)
             for index, predicate in enumerate(predicates):
                 actual = record.fields.get(predicate.field)
                 decision = "unknown"
@@ -70,8 +75,10 @@ def identify(group: AcquisitionGroup, protocol: Protocol) -> Identification:
                     decision = "mismatch" if matches(actual.value, predicate) == "fail" else "match"
                 if index < len(sequence.identifiers):
                     decisions.add(decision)
-                else:
+                elif index < preferred_start:
                     alternatives.add(decision)
+                else:
+                    preferred_decisions.add(decision)
                 evidence.append(
                     IdentificationEvidence(
                         predicate.field,
@@ -85,17 +92,29 @@ def identify(group: AcquisitionGroup, protocol: Protocol) -> Identification:
                     )
                 )
             if alternatives:
-                decisions.add(
+                alternative = (
                     "match" if "match" in alternatives
                     else "unknown" if "unknown" in alternatives
                     else "mismatch"
                 )
+                decisions.add(alternative)
+                if sequence.preferred_identifiers:
+                    preferred_decisions.add(alternative)
         decision = (
             "mismatch"
             if "mismatch" in decisions
             else ("unknown" if not evidence or "unknown" in decisions else "match")
         )
+        if preferred_decisions == {"match"}:
+            decision = "match"
+            preferred.append(sequence.sequence_id)
         candidates.append(Candidate(sequence.sequence_id, decision, tuple(evidence)))
+    if preferred:
+        return Identification(
+            "identified" if len(preferred) == 1 else "ambiguous",
+            preferred[0] if len(preferred) == 1 else None,
+            tuple(candidates),
+        )
     possible = [candidate for candidate in candidates if candidate.decision != "mismatch"]
     if len(possible) == 1 and possible[0].decision == "match":
         return Identification("identified", possible[0].sequence_id, tuple(candidates))

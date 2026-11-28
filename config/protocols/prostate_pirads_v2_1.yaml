@@ -1,127 +1,106 @@
-# Public-standard reference profile. This is NOT a locally approved scanner protocol.
-# Source: ACR–ESUR–AdMeTech, PI-RADS v2.1 (2019), Section I.B and Section IV.
-# ACR lists PI-RADS v2.1 as the current release: https://www.acr.org/Clinical-Resources/Clinical-Tools-and-Reference/Reporting-and-Data-Systems/PI-RADS
-# Official document: https://www.acr.org/-/media/ACR/Files/RADS/PI-RADS/PIRADS-V2-1.pdf
-# T2W selectors use DICOM orientation and T2 evidence from available headers.
-# DWI uses the requested scanner-specific identities and b-value criteria.
-# The DCE selector still depends on the scanner's series labels.
-# A metadata pass cannot establish image quality or every
-# PI-RADS requirement; see limitations noted below the sequence definitions.
+# Local prostate MRI criteria supplied by the workplace.
+# The existing filename is retained for application startup configuration.
 schema_version: 2
-protocol_id: PROSTATE_PIRADS_V21
-version: "1.3"
+protocol_id: PROSTATE_MOU_WORKPLACE
+version: "1.5"
 mode: CLINICAL
-display_name: "Prostate MRI — PI-RADS v2.1 reference profile"
-author: "ACR–ESUR–AdMeTech PI-RADS Steering Committee (source standard)"
-source: "ACR-ESUR-AdMeTech, PI-RADS v2.1 (2019), Section I.B and Section IV; scanner-specific DWI criteria"
-approved_by: "Source attribution only; NOT locally approved for clinical deployment"
+display_name: "MRI prostaty – kritéria pracoviště MOÚ"
+author: "MR Quality Monitor"
+source: "Kritéria pracoviště dodaná uživatelem"
+approved_by: "Formální schválení pracoviště nebylo doloženo"
+overall_from_requirements_only: true
 
 study_identifiers:
   - {field: BodyPartExamined, constraint: {kind: contains, value: PROSTATE, case_sensitive: false}}
   - {field: StudyDescription, constraint: {kind: contains, value: Prostat, case_sensitive: false}}
+  - {field: ProtocolName, constraint: {kind: one_of, values: [t2_tse_sag_DRB, t2_tse_cor, t2_tse_tra, ep2d_diff_zoomit_b50_800_tra_DRB, AA_Prostate_Segm]}}
 
 sequences:
-  # PI-RADS: axial (straight or oblique along prostate long axis) plus at least
-  # one orthogonal plane.
   - sequence_id: T2_AXIAL
-    display_name: "T2W axial / oblique axial"
+    display_name: "T2W TRA"
     order: 1
-    required: true
+    required: false
     group: T2W
     role: t2w_axial
     image_required: true
-    completion: {mode: geometric_stack, min_members: 1}
+    completion: &stack {mode: geometric_stack, min_members: 1}
     geometry_severity: critical
     identifiers:
-      - {field: Modality, constraint: {kind: exact, value: MR}}
-      - {field: OrientationLabel, constraint: {kind: exact, value: TRA}}
-    any_identifiers: &t2_identifiers
-      - {field: ImageType, components: any, constraint: {kind: contains, value: T2, case_sensitive: false}}
-      - {field: SeriesDescription, constraint: {kind: contains, value: T2, case_sensitive: false}}
-      - {field: ProtocolName, constraint: {kind: contains, value: T2, case_sensitive: false}}
-    parameters: &t2_parameters
+      - &mr {field: Modality, constraint: {kind: exact, value: MR}}
+      - {field: ProtocolName, constraint: {kind: exact, value: t2_tse_tra}}
+      - {field: SequenceName, constraint: {kind: exact, value: "*tse2d1_16"}}
+    parameters:
       - rule_id: t2_slice_thickness
         field: SliceThickness
         unit: mm
-        constraint: {kind: target, target: 3.0, tolerance: 0.0, tolerance_kind: absolute}
-        severity: critical
+        constraint: {kind: limit, bound: maximum, value: 3.0}
         on_missing: critical
-        action: "PI-RADS v2.1: acquire 3 mm T2W slices"
+        action: "Ověřte tloušťku T2W TRA, nejvýše 3 mm."
       - rule_id: t2_slice_gap
         field: SliceGap
         unit: mm
-        constraint: {kind: target, target: 0.0, tolerance: 0.0, tolerance_kind: absolute}
-        severity: critical
+        constraint: {kind: target, target: 0, tolerance: 0, tolerance_kind: absolute}
         on_missing: critical
-        action: "PI-RADS v2.1: use no gap between T2W slices"
+        action: "Zkontrolujte nulovou mezeru mezi řezy T2W TRA."
       - rule_id: t2_fov
         field: FieldOfView
         unit: mm
         components: all
         constraint: {kind: range, minimum: 120.0, maximum: 200.0}
-        severity: warning
-        on_missing: warning
-        action: "Review T2W FOV; PI-RADS gives a general 120–200 mm range and requires prostate/seminal-vesicle coverage"
+        on_missing: critical
+        action: "Ověřte FOV 120–200 mm v obou směrech."
       - rule_id: t2_phase_resolution
         field: PhaseResolution
         unit: mm
-        constraint: {kind: range, minimum: 0.0, maximum: 0.7}
-        severity: critical
-        on_missing: warning
-        action: "PI-RADS v2.1: T2W phase in-plane dimension ≤0.7 mm"
+        constraint: {kind: limit, bound: maximum, value: 0.7}
+        on_missing: critical
+        action: "Ověřte fázové rozlišení T2W TRA, nejvýše 0,7 mm."
       - rule_id: t2_frequency_resolution
         field: FrequencyResolution
         unit: mm
-        constraint: {kind: range, minimum: 0.0, maximum: 0.7} #0.4 - originally, but 0.7 is the upper limit for 3T scanners
-        severity: critical
-        on_missing: warning
-        action: "PI-RADS v2.1: T2W frequency in-plane dimension ≤0.7 mm"
+        constraint: {kind: limit, bound: maximum, value: 0.7}
+        on_missing: critical
+        action: "Ověřte frekvenční rozlišení T2W TRA, nejvýše 0,7 mm."
 
   - sequence_id: T2_CORONAL
-    display_name: "T2W coronal orthogonal plane"
+    display_name: "T2W COR"
     order: 2
     required: false
     group: T2W
     role: t2w_coronal
     image_required: true
-    completion: {mode: geometric_stack, min_members: 1}
+    completion: *stack
     geometry_severity: critical
     identifiers:
-      - {field: Modality, constraint: {kind: exact, value: MR}}
-      - {field: OrientationLabel, constraint: {kind: exact, value: COR}}
-    any_identifiers: *t2_identifiers
-    parameters: *t2_parameters
+      - *mr
+      - {field: ProtocolName, constraint: {kind: exact, value: t2_tse_cor}}
+      - {field: SequenceName, constraint: {kind: exact, value: "*tse2d1_16"}}
 
   - sequence_id: T2_SAGITTAL
-    display_name: "T2W sagittal orthogonal plane"
+    display_name: "T2W SAG"
     order: 3
     required: false
     group: T2W
     role: t2w_sagittal
     image_required: true
-    completion: {mode: geometric_stack, min_members: 1}
+    completion: *stack
     geometry_severity: critical
     identifiers:
-      - {field: Modality, constraint: {kind: exact, value: MR}}
-      - {field: OrientationLabel, constraint: {kind: exact, value: SAG}}
-    any_identifiers: *t2_identifiers
-    parameters: *t2_parameters
-
-  # PI-RADS v2.1 calls for axial T1W and T2W in prostate MR exams. T1W is
-  # deliberately not auto-identified here because the available metadata rules
-  # cannot reliably distinguish pre-contrast T1W from the DCE T1W series.
+      - *mr
+      - {field: ProtocolName, constraint: {kind: exact, value: t2_tse_sag_DRB}}
+      - {field: SequenceName, constraint: {kind: exact, value: "*tse2d1_17"}}
 
   - sequence_id: DWI_LOW_B
-    display_name: "DWI low-b image set"
+    display_name: "DWI – nízká b-hodnota"
     order: 4
     required: true
     group: DWI
     role: dwi_low_b
     image_required: true
-    completion: {mode: geometric_stack, min_members: 1}
+    completion: *stack
     geometry_severity: critical
     identifiers:
-      - &dwi_mr {field: Modality, constraint: {kind: exact, value: MR}}
+      - *mr
       - &dwi_protocol {field: ProtocolName, constraint: {kind: exact, value: ep2d_diff_zoomit_b50_800_tra_DRB}}
       - {field: SequenceName, constraint: {kind: exact, value: "*ez_b50t"}}
     parameters:
@@ -129,18 +108,16 @@ sequences:
         rule_id: dwi_slice_thickness
         field: SliceThickness
         unit: mm
-        constraint: {kind: range, minimum: 0.0, maximum: 4.0}
-        severity: critical
+        constraint: {kind: limit, bound: maximum, value: 4.0}
         on_missing: critical
-        action: "Nastavte tloušťku difuzních řezů nejvýše na 4 mm."
+        action: "Ověřte tloušťku difuzních řezů, nejvýše 4 mm."
       - &dwi_slice_gap
         rule_id: dwi_slice_gap
         field: SliceGap
         unit: mm
-        constraint: {kind: target, target: 0.0, tolerance: 0.0, tolerance_kind: absolute}
-        severity: critical
+        constraint: {kind: target, target: 0, tolerance: 0, tolerance_kind: absolute}
         on_missing: critical
-        action: "Ověřte, že rozestup středů řezů odpovídá tloušťce řezu."
+        action: "Zkontrolujte nulovou mezeru mezi difuzními řezy."
       - rule_id: b_value
         field: DiffusionBValue
         unit: s/mm2
@@ -149,16 +126,16 @@ sequences:
         action: "Ověřte nízkou b-hodnotu (0–100 s/mm²)."
 
   - sequence_id: DWI_INTERMEDIATE_B
-    display_name: "DWI intermediate-b image set"
+    display_name: "DWI – střední b-hodnota"
     order: 5
     required: true
     group: DWI
     role: dwi_int_b
     image_required: true
-    completion: {mode: geometric_stack, min_members: 1}
+    completion: *stack
     geometry_severity: critical
     identifiers:
-      - *dwi_mr
+      - *mr
       - *dwi_protocol
       - {field: SequenceName, constraint: {kind: exact, value: "*ez_b800t"}}
     parameters:
@@ -172,55 +149,31 @@ sequences:
         action: "Ověřte střední b-hodnotu (800–1000 s/mm²)."
 
   - sequence_id: DWI_ADC
-    display_name: "DWI-derived ADC map"
+    display_name: "DWI – mapa ADC"
     order: 6
     required: true
     group: DWI
     role: dwi_adc
     image_required: true
-    completion: {mode: geometric_stack, min_members: 1}
+    completion: *stack
     geometry_severity: critical
     identifiers:
-      - *dwi_mr
+      - *mr
       - *dwi_protocol
       - {field: SequenceName, constraint: {kind: exact, value: "*ez_b50_800"}}
-    parameters:
-      - *dwi_slice_thickness
-      - *dwi_slice_gap
-      - rule_id: dwi_adc_fov
-        field: FieldOfView
-        unit: mm
-        components: all
-        constraint: {kind: range, minimum: 160.0, maximum: 220.0}
-        severity: warning
-        on_missing: warning
-        action: "Review DWI FOV against PI-RADS v2.1's 160–220 mm range"
-      - rule_id: dwi_adc_phase_resolution
-        field: PhaseResolution
-        unit: mm
-        constraint: {kind: range, minimum: 0.0, maximum: 2.5}
-        severity: critical
-        on_missing: warning
-        action: "PI-RADS v2.1: DWI phase in-plane dimension ≤2.5 mm"
-      - rule_id: dwi_adc_frequency_resolution
-        field: FrequencyResolution
-        unit: mm
-        constraint: {kind: range, minimum: 0.0, maximum: 2.5}
-        severity: critical
-        on_missing: warning
-        action: "PI-RADS v2.1: DWI frequency in-plane dimension ≤2.5 mm"
+    parameters: [*dwi_slice_thickness, *dwi_slice_gap]
 
   - sequence_id: DWI_HIGH_B
-    display_name: "DWI high-b image set"
+    display_name: "DWI – vysoká b-hodnota"
     order: 7
     required: true
     group: DWI
     role: dwi_high_b
     image_required: true
-    completion: {mode: geometric_stack, min_members: 1}
+    completion: *stack
     geometry_severity: critical
     identifiers:
-      - *dwi_mr
+      - *mr
       - *dwi_protocol
       - {field: SequenceName, constraint: {kind: exact, value: "*ez_calc_b2000"}}
     parameters:
@@ -231,55 +184,37 @@ sequences:
         unit: s/mm2
         constraint: {kind: limit, bound: minimum, value: 1400.0}
         on_missing: critical
-        action: "Ověřte vysokou b-hodnotu (alespoň 1400 s/mm²)."
+        action: "Ověřte vysokou b-hodnotu (nejméně 1400 s/mm²)."
 
-  # DCE is included for an mpMRI profile. PI-RADS v2.1 gives strict upper
-  # limits (<100 ms TR, <5 ms TE) and dynamic timing requirements; metadata
-  # normalization in this application does not currently expose the dynamic
-  # temporal resolution, total observation duration, or injection details.
-  - sequence_id: DCE_T1
-    display_name: "DCE T1W (mpMRI)"
+  # The source series is an MR image. The explicitly labelled MASK is the ROI.
+  - sequence_id: PROSTATE_SEGM
+    display_name: "AA_Prostate_Segm"
     order: 8
-    required: true
-    group: DCE
-    role: dce_t1
-    image_required: true
-    completion: {mode: geometric_stack, min_members: 1}
-    geometry_severity: critical
+    required: false
+    image_required: false
+    completion: *stack
     identifiers:
-      - {field: Modality, constraint: {kind: exact, value: MR}}
-      - {field: SeriesDescription, constraint: {kind: contains, value: DCE, case_sensitive: false}}
-      - {field: SeriesDescription, constraint: {kind: contains, value: T1, case_sensitive: false}}
-    parameters:
-      - rule_id: dce_slice_thickness
-        field: SliceThickness
-        unit: mm
-        constraint: {kind: target, target: 3.0, tolerance: 0.0, tolerance_kind: absolute}
-        severity: critical
-        on_missing: critical
-        action: "PI-RADS v2.1: DCE slice thickness 3 mm"
-      - rule_id: dce_slice_gap
-        field: SliceGap
-        unit: mm
-        constraint: {kind: target, target: 0.0, tolerance: 0.0, tolerance_kind: absolute}
-        severity: critical
-        on_missing: warning
-        action: "PI-RADS v2.1: acquire DCE without a slice gap"
-      - rule_id: dce_pixel_spacing
-        field: PixelSpacing
-        unit: mm
-        components: all
-        constraint: {kind: range, minimum: 0.0, maximum: 2.0}
-        severity: critical
-        on_missing: warning
-        action: "PI-RADS v2.1: DCE in-plane dimension ≤2 mm in both directions"
+      - *mr
+      - &segm_protocol {field: ProtocolName, constraint: {kind: exact, value: AA_Prostate_Segm}}
+      - {field: SeriesDescription, constraint: {kind: exact, value: AA_Prostate_Segm}}
+
+  - sequence_id: PROSTATE_SEGM_MASK
+    display_name: "AA_Prostate_Segm_MASK"
+    order: 9
+    required: false
+    image_required: false
+    completion: *stack
+    identifiers:
+      - *mr
+      - *segm_protocol
+      - {field: SeriesDescription, constraint: {kind: exact, value: AA_Prostate_Segm_MASK}}
 
 study_rules:
   min_valid_groups:
-    - rule_id: t2_axial_plus_orthogonal
+    - rule_id: t2_two_planes
       group: T2W
       min_valid_count: 2
       preferred_sequence_id: T2_AXIAL
-      missing_preferred_severity: critical
+      missing_preferred_severity: warning
       severity: critical
-      action: "Acquire axial/oblique axial T2W and at least one orthogonal T2W plane"
+      action: "Ověřte dvě vyhovující T2W roviny, přednostně TRA a COR nebo TRA a SAG."

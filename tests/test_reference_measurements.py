@@ -11,6 +11,8 @@ from threading import Event
 from zipfile import ZipFile
 
 import pytest
+from mr_quality_monitor.analysis.image_quality.detectors import LowSNRDetector
+from mr_quality_monitor.analysis.image_quality.loader import decode_dataset_pixels
 from mr_quality_monitor.dicom.storage import Storage
 from mr_quality_monitor.gui.presentation import critical_description, sequence_overview
 from mr_quality_monitor.gui.view_data import MonitorReader
@@ -128,10 +130,10 @@ def test_ambiguous_uid_conflict_and_independent_causes():
     assert causes_agree({"SliceThickness", "PixelSpacing"}, {"SliceThickness", "PhaseResolution"})
 
 
-@pytest.mark.parametrize("pirads", [True, False], ids=["pirads", "legacy-v2"])
-def test_prostate_profile_recognizes_mr50000_and_builds_plan(tmp_path, pirads):
+@pytest.mark.parametrize("workplace", [True, False], ids=["workplace", "legacy-v2"])
+def test_prostate_profile_recognizes_mr50000_and_builds_plan(tmp_path, workplace):
     protocol_path = (
-        Path("config/protocols/prostate_pirads_v2_1.yaml") if pirads
+        Path("config/protocols/prostate_pirads_v2_1.yaml") if workplace
         else Path("tests/fixtures/protocols/prostate_v2.yml")
     )
     config = tmp_path / "app.yml"
@@ -145,14 +147,16 @@ def test_prostate_profile_recognizes_mr50000_and_builds_plan(tmp_path, pirads):
     )
     archive_path = required(DATA / "DICOMDIR_MR50000_ukazka_jednoho_mereni.zip")
     storage = Storage(tmp_path, 0, single_active_study=True)
-    instance_by_uid = {}
+    t2_slices = {"t2_tse_tra": [], "t2_tse_cor": []}
     try:
         with ZipFile(archive_path) as archive:
             for name in archive.namelist():
                 if "/DATA/DICOM/" in name and not name.endswith("/"):
                     image = dcmread(BytesIO(archive.read(name)))
-                    if image.SeriesDescription in {"t2_tse_cor", "t2_tse_tra"}:
-                        instance_by_uid[str(image.SOPInstanceUID)] = int(image.InstanceNumber)
+                    if workplace and image.SeriesDescription in t2_slices:
+                        t2_slices[image.SeriesDescription].append(
+                            (int(image.InstanceNumber), decode_dataset_pixels(image))
+                        )
                     storage.receive(
                         image, str(image.file_meta.TransferSyntaxUID), "MR_TEST", "127.0.0.1"
                     )
@@ -161,7 +165,7 @@ def test_prostate_profile_recognizes_mr50000_and_builds_plan(tmp_path, pirads):
     analysis = subprocess.run(
         [
             sys.executable, "-m", "mr_quality_monitor.worker_cli", "--config", str(config),
-            "--protocol", str(protocol_path.parent if pirads else protocol_path), "--once",
+            "--protocol", str(protocol_path.parent if workplace else protocol_path), "--once",
         ],
         env={**os.environ, "PYTHONPATH": str(Path("backend").resolve())},
         capture_output=True,
@@ -177,11 +181,12 @@ def test_prostate_profile_recognizes_mr50000_and_builds_plan(tmp_path, pirads):
     assert [row.key for row in view.rows] == planned_keys
     assert view.can_finalize and view.pending == 0 and view.completion.state == "in_progress"
     counts = {row.key: row.count for row in view.rows}
-    if pirads:
+    if workplace:
         assert counts == {
             "seq:T2_AXIAL": 26, "seq:T2_CORONAL": 24, "seq:T2_SAGITTAL": 28,
             "seq:DWI_LOW_B": 26, "seq:DWI_INTERMEDIATE_B": 26,
-            "seq:DWI_ADC": 26, "seq:DWI_HIGH_B": 26, "seq:DCE_T1": 0,
+            "seq:DWI_ADC": 26, "seq:DWI_HIGH_B": 26,
+            "seq:PROSTATE_SEGM": 26, "seq:PROSTATE_SEGM_MASK": 26,
         }
         rows = {row.key: row for row in view.rows}
         for sequence_id, b_value in (
@@ -199,28 +204,48 @@ def test_prostate_profile_recognizes_mr50000_and_builds_plan(tmp_path, pirads):
                     if check["rule_id"] == rule_id
                 ]
                 assert results == ([] if value is None else [("GREEN", value)] * 26)
-        for sequence_id, expected_count in (("T2_AXIAL", 26), ("T2_CORONAL", 24)):
-            snr = next(
+            assert not any(check["field"] == "FieldOfView" for check in checks)
+        for sequence_id, count in (("T2_AXIAL", 26), ("T2_CORONAL", 24), ("T2_SAGITTAL", 28)):
+            checks = [
                 check for item in rows[f"seq:{sequence_id}"].evaluations
-                for check in item["checks"] if check["rule_id"] == "image:low_snr"
-            )
-            limits = {"min_snr_ok": 5.0, "min_snr_warn": 3.0}
-            assert snr["expected"] == limits
-            assert snr["status"] == "GREEN" and snr["actual"] > 5.0
-            assert len(snr["per_image"]) == expected_count
+                for check in item["checks"]
+            ]
+            frequency = [check for check in checks if check["rule_id"] == "t2_frequency_resolution"]
+            if sequence_id == "T2_AXIAL":
+                assert len(frequency) == count
+                assert all(
+                    check["status"] == "GREEN"
+                    and check["expected"]["constraint"]["value"] == 0.7 for check in frequency
+                )
+            else:
+                assert not any(check["rule_id"].startswith("t2_") for check in checks)
+        detector = LowSNRDetector()
+        for series, role, expected_count in (
+            ("t2_tse_tra", "t2w_axial", 26), ("t2_tse_cor", "t2w_coronal", 24),
+        ):
+            assert len(t2_slices[series]) == expected_count
             scores = {}
-            for check in snr["per_image"]:
-                assert check["expected"] == limits and check["status"] == "GREEN"
-                assert isfinite(check["actual"]) and check["actual"] > 5.0
-                scores[instance_by_uid[check["sop_uid"]]] = check["actual"]
+            for instance, image in t2_slices[series]:
+                assert image is not None
+                snr = detector.detect((image,), role=role)
+                assert snr.status == "GREEN" and isfinite(snr.score) and snr.score > 5
+                scores[instance] = snr.score
             assert set(scores) == set(range(1, expected_count + 1))
-            if sequence_id == "T2_CORONAL":
-                assert all(scores[instance] > 15.0 for instance in range(13, 23))
+            if role == "t2w_coronal":
+                assert all(scores[instance] > 15 for instance in range(13, 23))
         with open_worker(tmp_path, snapshot) as worker:
             worker.history.finalize_current(view.study_uid, view.branch_id, actor="reference_test")
         closed = MonitorReader(tmp_path, single_active_study=True).read()
-        assert closed.completion.state == "incomplete"
-        assert "Chybí povinná sekvence: DCE T1W (mpMRI)" in closed.completion.details
+        two_planes = next(row for row in closed.study_rows if row.key == "study:t2_two_planes")
+        valid_planes = {
+            row.key for row in closed.rows
+            if row.key.startswith("seq:T2_") and row.status in {"GREEN", "ORANGE"}
+        }
+        expected = (
+            "RED" if len(valid_planes) < 2 else
+            "GREEN" if "seq:T2_AXIAL" in valid_planes else "ORANGE"
+        )
+        assert two_planes.status == expected
         return
     assert [counts["seq:" + sid] for sid in ("T2_TRA", "T2_COR", "T2_SAG")] == [26, 24, 28]
     for sid in ("DWI_LOW_B", "DWI_INTERMEDIATE_B", "DWI_ADC", "DWI_HIGH_B"):

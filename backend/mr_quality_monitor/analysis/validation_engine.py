@@ -141,6 +141,16 @@ def evaluate(
         completion_details["policy"] = definition.completion.model_dump(mode="json")
         for record in group.members:
             for rule in definition.parameters:
+                skip = rule.skip_when
+                if skip is not None:
+                    guard = record.fields.get(skip.field)
+                    if (
+                        guard is not None
+                        and guard.state == "known"
+                        and guard.unit == skip.unit
+                        and matches(guard.value, skip) == "pass"
+                    ):
+                        continue
                 value = record.fields.get(rule.field)
                 state = value.state if value else "missing"
                 status: Status = "GREEN"
@@ -168,7 +178,7 @@ def evaluate(
                         status,
                         reason,
                         value.value if value else None,
-                        rule.model_dump(mode="json"),
+                        rule.model_dump(mode="json", exclude={"skip_when"}),
                         rule.unit,
                         record.known("SOPInstanceUID"),
                         record.frame_index,
@@ -556,8 +566,12 @@ def evaluate_study(
         if profile
         else ()
     )
+    acquisition_statuses = (
+        () if snapshot.protocol.overall_from_requirements_only
+        else tuple(item.status for item in results)
+    )
     overall = aggregate(
-        tuple(item.status for item in results)
+        acquisition_statuses
         + tuple(item.status for item in presence if item.required)
         + tuple(check.status for check in study_checks)
         + (("GRAY",) if finalization is None else ())

@@ -1,15 +1,19 @@
 """Study-level clinical compliance rules (T2W count, DWI+RESOLVE fallback, geometry & coverage)."""
 
 from dataclasses import dataclass
+from datetime import datetime
+from math import acos, degrees
 from typing import Literal
 
 from ..protocols.models import (
     CoverageCheckRule,
+    DynamicTimingRule,
     FallbackGroupRule,
     GeometryAlignmentRule,
     MinValidGroupRule,
     Protocol,
 )
+from .metadata_normalizer import MetadataRecord
 from .series_aggregator import AcquisitionGroup, slice_normal
 
 Status = Literal["GREEN", "ORANGE", "RED", "GRAY"]
@@ -152,8 +156,16 @@ def _check_pair_alignment(
         tgt_norm = slice_normal(tgt_ori)
     except ValueError:
         return False, {"reason": "invalid_orientation"}
-    ori_diff = max(abs(a - b) for a, b in zip(ref_ori, tgt_ori, strict=True))
     dot = abs(sum(a * b for a, b in zip(ref_norm, tgt_norm, strict=True)))
+    if rule.plane_angle_tolerance_degrees is not None:
+        angle = degrees(acos(min(1.0, dot)))
+        aligned = angle <= rule.plane_angle_tolerance_degrees
+        metrics = {"angle_degrees": round(angle, 3),
+                   "tolerance_degrees": rule.plane_angle_tolerance_degrees}
+        if not aligned:
+            metrics["reason"] = "orientation_mismatch"
+        return aligned, metrics
+    ori_diff = max(abs(a - b) for a, b in zip(ref_ori, tgt_ori, strict=True))
     if ori_diff > rule.orientation_tolerance and (1.0 - dot) > rule.orientation_tolerance:
         return False, {"reason": "orientation_mismatch", "max_ori_diff": round(ori_diff, 6)}
 
@@ -297,6 +309,89 @@ def _eval_coverage(
     )
 
 
+def _phase_times(phases: dict[int, list[MetadataRecord]]) -> list[float] | None:
+    offsets = [
+        {record.known("TemporalPositionTimeOffset") for record in members}
+        for members in phases.values()
+    ]
+    if all(len(values) == 1 and None not in values for values in offsets):
+        return [next(iter(values)) for values in offsets]
+    if any(values != {None} for values in offsets):
+        return None
+    dates = {
+        record.known("AcquisitionDate") is not None
+        for members in phases.values() for record in members
+    }
+    if len(dates) != 1:
+        return None
+    times = []
+    for members in phases.values():
+        phase_times = []
+        for record in members:
+            date = record.known("AcquisitionDate") or "19000101"
+            time = record.known("AcquisitionTime")
+            if time is None or len(time.partition(".")[0]) != 6 or len(date) != 8:
+                return None
+            try:
+                fmt = "%Y%m%d%H%M%S.%f" if "." in time else "%Y%m%d%H%M%S"
+                acquired = datetime.strptime(date + time, fmt)
+            except ValueError:
+                return None
+            phase_times.append(acquired)
+        times.append(min(phase_times))
+    return [(time - times[0]).total_seconds() for time in times]
+
+
+def _eval_dynamic_timing(
+    rule: DynamicTimingRule, by_seq: dict[str, list[tuple]], finalized: bool,
+) -> StudyCheckResult:
+    by_series: dict[str, dict[int, list[MetadataRecord]]] = {}
+    for _, group in by_seq.get(rule.sequence_id, []):
+        for record in group.members:
+            uid = record.known("SeriesInstanceUID")
+            phase = record.known("TemporalPositionIndex")
+            if phase is None:
+                phase = record.known("TemporalPositionIdentifier")
+            by_series.setdefault(uid, {}).setdefault(phase, []).append(record)
+
+    measured = {}
+    for uid, phases in by_series.items():
+        indices = sorted(phase for phase in phases if phase is not None)
+        if len(indices) < 2 or None in phases or indices != list(range(1, len(indices) + 1)):
+            continue
+        offsets = _phase_times({phase: phases[phase] for phase in indices})
+        if offsets is None:
+            continue
+        intervals = [round(end - start, 6) for start, end in zip(offsets, offsets[1:])]
+        if min(intervals) <= 0:
+            continue
+        measured[uid] = {
+            "max_interval_s": max(intervals),
+            "duration_s": round(offsets[-1] - offsets[0], 6),
+        }
+    details = {
+        "sequence_id": rule.sequence_id,
+        "max_interval_s": rule.max_interval_s, "min_duration_s": rule.min_duration_s,
+        "measured": measured,
+    }
+    if any(
+        result["max_interval_s"] > rule.max_interval_s
+        or (finalized and result["duration_s"] <= rule.min_duration_s)
+        for result in measured.values()
+    ):
+        return StudyCheckResult(
+            rule.rule_id, "dynamic_timing", "RED", "dynamic_timing_outside", details, rule.action,
+        )
+    if not finalized or not measured or len(measured) != len(by_series):
+        return StudyCheckResult(
+            rule.rule_id, "dynamic_timing", "GRAY", "dynamic_timing_unverified",
+            details, rule.action,
+        )
+    return StudyCheckResult(
+        rule.rule_id, "dynamic_timing", "GREEN", "dynamic_timing_verified", details,
+    )
+
+
 def evaluate_study_rules(
     protocol: Protocol,
     acquisitions: tuple,
@@ -320,4 +415,6 @@ def evaluate_study_rules(
     for rule in rules.coverage_checks:
         seg_bounds = seg_bounds_mm.get(rule.segmentation_sequence_id)
         results.append(_eval_coverage(rule, by_seq, seg_bounds))
+    for rule in rules.dynamic_timing:
+        results.append(_eval_dynamic_timing(rule, by_seq, finalized))
     return tuple(results)

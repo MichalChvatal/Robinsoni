@@ -51,9 +51,21 @@ class ProtocolSnapshot:
             del data["prostate_checks"]
         if not protocol.study_identifiers:
             del data["study_identifiers"]
+        if not protocol.overall_from_requirements_only:
+            del data["overall_from_requirements_only"]
         for sequence in data["sequences"]:
-            if not sequence["any_identifiers"]:
-                del sequence["any_identifiers"]
+            for field in ("any_identifiers", "preferred_identifiers"):
+                if not sequence[field]:
+                    del sequence[field]
+            for rule in sequence["parameters"]:
+                if rule["skip_when"] is None:
+                    del rule["skip_when"]
+        if data["study_rules"]:
+            if not data["study_rules"]["dynamic_timing"]:
+                del data["study_rules"]["dynamic_timing"]
+            for rule in data["study_rules"]["geometry_alignments"]:
+                if rule["plane_angle_tolerance_degrees"] is None:
+                    del rule["plane_angle_tolerance_degrees"]
         content = json.dumps(data, sort_keys=True, separators=(",", ":"))
         return cls(content, hashlib.sha256(content.encode()).hexdigest())
 

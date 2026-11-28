@@ -24,6 +24,11 @@ def scalar_match(value, constraint) -> Match:
     if not isinstance(value, (int, float)) or isinstance(value, bool):
         return "fail"
     if isinstance(constraint, Limit):
+        if constraint.kind == "exclusive_limit":
+            within = value > constraint.value if constraint.bound == "minimum" else (
+                value < constraint.value
+            )
+            return "pass" if within else "fail"
         within = (
             value >= constraint.value
             if constraint.bound == "minimum"

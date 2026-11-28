@@ -78,7 +78,7 @@ class Target(FrozenModel):
 
 
 class Limit(FrozenModel):
-    kind: Literal["limit"]
+    kind: Literal["limit", "exclusive_limit"]
     bound: Literal["minimum", "maximum"]
     value: float = Field(strict=True)
 
@@ -126,6 +126,7 @@ class ParameterRule(Predicate):
     severity: Literal["critical", "warning"] = "critical"
     on_missing: Literal["unknown", "critical", "warning"] = "unknown"
     action: str = "Review the acquisition"
+    skip_when: Predicate | None = None
 
     @model_validator(mode="after")
     def valid_field_of_view_rule(self):
@@ -181,6 +182,7 @@ class GeometryAlignmentRule(FrozenModel):
     position_tolerance_mm: float = Field(default=1.0, ge=0, strict=True)
     orientation_tolerance: float = Field(default=1e-3, ge=0, strict=True)
     spacing_tolerance_mm: float = Field(default=0.1, ge=0, strict=True)
+    plane_angle_tolerance_degrees: float | None = Field(default=None, ge=0, le=90)
     severity: Literal["warning", "critical"] = "critical"
     action: str = "Align DWI slices to T2 TRA geometry"
 
@@ -194,11 +196,20 @@ class CoverageCheckRule(FrozenModel):
     action: str = "Verify prostate anatomical coverage"
 
 
+class DynamicTimingRule(FrozenModel):
+    rule_id: Identifier
+    sequence_id: Identifier
+    max_interval_s: float = Field(gt=0, strict=True)
+    min_duration_s: float = Field(gt=0, strict=True)
+    action: str = "Review dynamic acquisition timing"
+
+
 class StudyRules(FrozenModel):
     min_valid_groups: tuple[MinValidGroupRule, ...] = ()
     fallback_groups: tuple[FallbackGroupRule, ...] = ()
     geometry_alignments: tuple[GeometryAlignmentRule, ...] = ()
     coverage_checks: tuple[CoverageCheckRule, ...] = ()
+    dynamic_timing: tuple[DynamicTimingRule, ...] = ()
 
 
 class SequenceDefinition(FrozenModel):
@@ -211,6 +222,7 @@ class SequenceDefinition(FrozenModel):
     role: str | None = None
     identifiers: tuple[Predicate, ...] = Field(min_length=2)
     any_identifiers: tuple[Predicate, ...] = ()
+    preferred_identifiers: tuple[Predicate, ...] = ()
     parameters: tuple[ParameterRule, ...] = ()
     completion: CompletionRule = CompletionRule()
     image_required: StrictBool = True
@@ -224,6 +236,11 @@ class SequenceDefinition(FrozenModel):
             raise ValueError("Identification requires at least two distinct metadata fields")
         if not any(predicate.field not in names for predicate in self.identifiers):
             raise ValueError("Identification must include a non-name metadata signal")
+        if self.preferred_identifiers and (
+            len({predicate.field for predicate in self.preferred_identifiers}) < 2
+            or all(predicate.field in names for predicate in self.preferred_identifiers)
+        ):
+            raise ValueError("Preferred identification requires multiple signals")
         if len({parameter.rule_id for parameter in self.parameters}) != len(self.parameters):
             raise ValueError("Duplicate parameter rule IDs")
         return self
@@ -262,6 +279,7 @@ class Protocol(FrozenModel):
     study_rules: StudyRules | None = None
     prostate_checks: ProstateChecks | None = None
     study_identifiers: tuple[Predicate, ...] = ()
+    overall_from_requirements_only: StrictBool = False
 
     @model_validator(mode="after")
     def unique_definitions(self):
@@ -293,6 +311,10 @@ class Protocol(FrozenModel):
             for rule in self.study_rules.fallback_groups:
                 if not set(rule.primary_sequence_ids + rule.fallback_sequence_ids) <= sequence_ids:
                     raise ValueError("Fallback rule references an unknown sequence")
+            if any(
+                rule.sequence_id not in sequence_ids for rule in self.study_rules.dynamic_timing
+            ):
+                raise ValueError("Dynamic timing rule references an unknown sequence")
         if self.prostate_checks and not {
             "T2_SAG",
             "T2_COR",
