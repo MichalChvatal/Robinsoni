@@ -5,8 +5,8 @@ schema_version: 1
 
 low_snr:
   default:
-    min_snr_ok: 8.0
-    min_snr_warn: 5.0
+    min_snr_ok: 5.0
+    min_snr_warn: 3.0
   roles:
     t2w_sag: {min_snr_ok: 5.0, min_snr_warn: 3.0}
     t2w_cor: {min_snr_ok: 5.0, min_snr_warn: 3.0}

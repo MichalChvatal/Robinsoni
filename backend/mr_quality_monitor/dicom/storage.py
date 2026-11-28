@@ -262,6 +262,16 @@ class Storage:
                     raise OSError("committed_original_unavailable")
                 outcome = "duplicate" if existing.checksum == digest else "conflict"
                 instance_id = existing.id
+                if outcome == "duplicate" and existing.sop_class_uid == MRImageStorage:
+                    # A duplicate has no new intake job, so requeue its stored job
+                    # to recompute the whole study with the current image thresholds.
+                    job = session.scalar(
+                        select(AnalysisJob).where(AnalysisJob.instance_id == existing.id)
+                    )
+                    if job is None:
+                        session.add(AnalysisJob(instance_id=existing.id))
+                    else:
+                        job.state = "pending"
                 if outcome == "conflict":
                     # Move before DB commit; recovery also handles this exact crash window.
                     os.replace(path, self.path(record_id, "quarantine"))

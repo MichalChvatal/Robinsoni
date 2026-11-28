@@ -12,6 +12,7 @@ from sqlalchemy import exists, func, select, update
 
 from ..analysis.image_quality import default_registry, load_slice_pixels
 from ..analysis.image_quality.base import ArtifactFinding
+from ..analysis.image_quality.quality_config import load_image_quality_config
 from ..analysis.metadata_normalizer import MetadataRecord
 from ..analysis.sequence_identifier import match_study_protocol
 from ..analysis.series_aggregator import group_acquisitions
@@ -85,6 +86,12 @@ class AnalysisWorker:
         self.b_value_tags = b_value_tags
         self.single_active_study = single_active_study
         self.image_quality_config_path = image_quality_config_path
+        # Validate thresholds at startup; detector evaluations reload the YAML.
+        load_image_quality_config(image_quality_config_path)
+        LOGGER.info(
+            "image_quality_config_loaded config=%s",
+            image_quality_config_path or "default",
+        )
 
     def retry_failed(self) -> None:
         """Requeue rejected objects after their local storage has been repaired."""

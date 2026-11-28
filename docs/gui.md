@@ -125,5 +125,7 @@ Ověřeno: čtyři barvy a detaily, líné rozbalování metadat, responzivní e
 při pomalém čtení, sloučení požadavků, zahazování staré odpovědi, zachování výběru,
 maskování zastaralé zelené a skutečný C-STORE po uzavření GUI.
 
-Při běžící analýze se výsledky nově přijatých dat objeví po automatickém obnovení
-přehledu. Spuštění příjmu a analýzy popisuje [návod k integraci](integration.md).
+Po příjmu MR snímku analytický worker znovu vyhodnotí celou dotčenou studii podle
+aktuálního `image_quality_path`, a to i při opakovaném příjmu snímku, který už je
+v databázi. Nový výsledek se objeví v historii při automatickém obnovení přehledu.
+Spuštění příjmu a analýzy popisuje [návod k integraci](integration.md).

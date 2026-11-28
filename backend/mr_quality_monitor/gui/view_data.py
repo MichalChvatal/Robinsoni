@@ -178,7 +178,7 @@ class MonitorReader:
             "SELECT COUNT(*), COALESCE(SUM(d.integrity_state!='stored' OR j.state='failed'),0) "
             "FROM dicom_instances d LEFT JOIN analysis_jobs j ON j.instance_id=d.id "
             "WHERE d.study_uid=? AND d.sop_class_uid=? AND "
-            "(d.integrity_state!='stored' OR j.state='failed' OR NOT EXISTS "
+            "(d.integrity_state!='stored' OR j.state IN ('pending','failed') OR NOT EXISTS "
             "(SELECT 1 FROM metadata_snapshots m WHERE m.instance_id=d.id))",
             (selected, MRImageStorage),
         ).fetchone()

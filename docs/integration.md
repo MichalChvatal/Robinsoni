@@ -55,9 +55,9 @@ jeho schválené síťové údaje podle [návodu k přijímači](receiver.md).
 ## Chování analýzy
 
 Výchozí `config/app_config.yaml` zapíná `single_active_study`. Při novém
-spuštění přijímače se vymaže předchozí vyšetření a monitor čeká na první
-data z MR. Každé spuštění přes `Spustit aplikaci.cmd` zahájí novou relaci
-i po zavření okna, kdy procesy příjmu a analýzy zůstaly spuštěné.
+spuštění přijímače se vymaže předchozí vyšetření a monitor čeká na první data z MR.
+Každé spuštění přes `Spustit aplikaci.cmd` zahájí novou relaci příjmu i analýzy,
+také po zavření okna, kdy jejich procesy zůstaly spuštěné.
 `Odeslat DICOM.cmd` se připojí k běžící relaci.
 Jakmile se úspěšně uloží první platný MR snímek s novým `StudyInstanceUID`, příjem
 odebere předchozí vyšetření, jeho frontu, výsledky a DICOM soubory z provozního
@@ -67,6 +67,10 @@ měření i při shodném nebo dříve použitém `StudyInstanceUID`. Příjem o
 předchozí data a monitor načte plán nového protokolu. Snímky z dříve
 nahrazeného UID bez potvrzené změny protokolu se přeskočí.
 Dříve vytvořené samostatné zálohy SQLite jsou mimo tento úklid.
+
+Analytický worker při startu ověří aktuální `image_quality_path`. Při přijetí nové
+MR úlohy nebo při opakovaném příjmu již uloženého MR snímku znovu vyhodnotí
+celou dotčenou studii podle aktuálního YAML a uloží nový běh historie.
 
 - Po potvrzeném příjmu MR objektu zůstane jeho úloha ve frontě SQLite. Analýza
   zjišťuje práci přibližně každé dvě sekundy a pro každé dotčené vyšetření sestaví

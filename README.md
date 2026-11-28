@@ -39,3 +39,6 @@ příjmu lze vyšetření ručně uzavřít v jeho podrobnostech. Pokrytí prost
 a PI-QUAL zatím vyžadují samostatné posouzení.
 Prahy detektorů obrazové kvality jsou odděleně v `config/image_quality.yaml`;
 umístění souboru lze změnit přes `image_quality_path` v `config/app_config.yaml`.
+Analytický worker při startu ověří aktuální konfiguraci. Při příjmu MR snímku
+znovu vyhodnotí celou dotčenou studii podle aktuálního YAML, i když je snímek
+duplicitní a v databázi už je. Nový výsledek uloží jako další běh historie.
