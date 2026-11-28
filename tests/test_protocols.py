@@ -7,30 +7,74 @@ import pytest
 import yaml
 from mr_quality_monitor.analysis.sequence_identifier import identify
 from mr_quality_monitor.analysis.series_aggregator import group_acquisitions
+from mr_quality_monitor.analysis.validation_engine import evaluate
 from mr_quality_monitor.dicom.metadata_parser import parse_dataset
 from mr_quality_monitor.protocols.manager import ProtocolManager, ProtocolSnapshot, load_protocol
 from mr_quality_monitor.protocols.models import Protocol
 from pydantic import ValidationError
 
 
-def test_pirads_identifies_dce_and_checks_the_high_b_boundary(image):
+def test_pirads_identifies_dce(image):
     protocol = load_protocol(Path("config/protocols/prostate_pirads_v2_1.yaml")).protocol
     image.ImageType = ["ORIGINAL", "PRIMARY"]
     image.SeriesDescription = "DCE T1 dynamic"
     image.ProtocolName = "DCE T1 dynamic"
 
-    def identified_sequence():
-        group, = group_acquisitions(parse_dataset(image))
-        return identify(group, protocol).sequence_id
+    group, = group_acquisitions(parse_dataset(image))
+    assert identify(group, protocol).sequence_id == "DCE_T1"
 
-    assert identified_sequence() == "DCE_T1"
+
+@pytest.mark.parametrize(
+    "sequence_name,sequence_id,passing,invalid",
+    [
+        ("*ez_b50t", "DWI_LOW_B", (0, 100), (-1, 101)),
+        ("*ez_b800t", "DWI_INTERMEDIATE_B", (800, 1000), (799, 1001)),
+        ("*ez_b50_800", "DWI_ADC", (), ()),
+        ("*ez_calc_b2000", "DWI_HIGH_B", (1400, 2000), (1399,)),
+    ],
+)
+def test_pirads_recognizes_dwi_and_validates_its_parameters(
+    image, sequence_name, sequence_id, passing, invalid,
+):
+    snapshot = load_protocol(Path("config/protocols/prostate_pirads_v2_1.yaml"))
+    image.ProtocolName = "ep2d_diff_zoomit_b50_800_tra_DRB"
+    image.SequenceName = sequence_name
+    image.SeriesDescription = "diffusion"
     image.ImageType = ["DERIVED", "PRIMARY", "DIFFUSION"]
-    image.SeriesDescription = "dwi high"
-    image.ProtocolName = "dwi high"
-    image.DiffusionBValue = 1399
-    assert identified_sequence() is None
-    image.DiffusionBValue = 1400
-    assert identified_sequence() == "DWI_HIGH_B"
+    image.ImageOrientationPatient = [1, 0, 0, 0, 1, 0]
+    image.SliceThickness = image.SpacingBetweenSlices = 4
+    definition = next(seq for seq in snapshot.protocol.sequences if seq.sequence_id == sequence_id)
+    assert definition.required
+
+    def evaluate_image():
+        group, = group_acquisitions(parse_dataset(image))
+        return evaluate(group, snapshot)
+
+    result = evaluate_image()
+    assert result.identification.sequence_id == sequence_id
+    checks = {check.rule_id: check for check in result.checks}
+    assert checks["dwi_slice_thickness"].status == checks["dwi_slice_gap"].status == "GREEN"
+    if passing:
+        assert checks["b_value"].reason == "required_metadata_absent"
+        for value, status in [(value, "GREEN") for value in passing] + [
+            (value, "RED") for value in invalid
+        ]:
+            image.DiffusionBValue = value
+            result = evaluate_image()
+            assert result.identification.sequence_id == sequence_id
+            assert next(check.status for check in result.checks if check.rule_id == "b_value") == (
+                status
+            )
+    else:
+        assert "b_value" not in checks
+
+    image.SliceThickness = 4.1
+    image.SpacingBetweenSlices = 4.2
+    checks = {check.rule_id: check for check in evaluate_image().checks}
+    assert checks["dwi_slice_thickness"].status == checks["dwi_slice_gap"].status == "RED"
+
+    image.ProtocolName = "other_diffusion_protocol"
+    assert evaluate_image().identification.sequence_id is None
 
 
 @pytest.mark.parametrize("extension", ["json", "yaml", "yml"])

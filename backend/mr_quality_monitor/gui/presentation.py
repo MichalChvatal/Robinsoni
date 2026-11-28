@@ -132,6 +132,7 @@ PARAMETER_NAMES = {
     "NumberOfAverages": "Počet opakování pro průměrování",
     "EchoTrainLength": "Počet ech v sérii",
     "PixelBandwidth": "Šířka pásma na pixel",
+    "DiffusionBValue": "B-hodnota",
     "PrivateDiffusionBValue": "Skutečná b-hodnota",
     "SliceGap": "Mezera mezi řezy",
     "FieldOfView": "Velikost zobrazeného pole (FOV)",
@@ -269,7 +270,7 @@ def critical_description(check: dict) -> str:
                 f"porovnává s rozsahem {low}–{high} {unit}. "
                 f"Mimo rozsah: {outside_text}."
             )
-    if field == "PrivateDiffusionBValue" and reason == "outside_requirement":
+    if field in {"DiffusionBValue", "PrivateDiffusionBValue"} and reason == "outside_requirement":
         bounds = (check.get("expected") or {}).get("constraint", {})
         if isinstance(actual, (int, float)):
             for bound, phrase in (

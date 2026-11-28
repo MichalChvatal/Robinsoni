@@ -180,9 +180,25 @@ def test_prostate_profile_recognizes_mr50000_and_builds_plan(tmp_path, pirads):
     if pirads:
         assert counts == {
             "seq:T2_AXIAL": 26, "seq:T2_CORONAL": 24, "seq:T2_SAGITTAL": 28,
+            "seq:DWI_LOW_B": 26, "seq:DWI_INTERMEDIATE_B": 26,
             "seq:DWI_ADC": 26, "seq:DWI_HIGH_B": 26, "seq:DCE_T1": 0,
         }
         rows = {row.key: row for row in view.rows}
+        for sequence_id, b_value in (
+            ("DWI_LOW_B", 50), ("DWI_INTERMEDIATE_B", 800),
+            ("DWI_ADC", None), ("DWI_HIGH_B", 2000),
+        ):
+            checks = [
+                check for item in rows[f"seq:{sequence_id}"].evaluations for check in item["checks"]
+            ]
+            for rule_id, value in (
+                ("dwi_slice_thickness", 3), ("dwi_slice_gap", 0), ("b_value", b_value),
+            ):
+                results = [
+                    (check["status"], check["actual"]) for check in checks
+                    if check["rule_id"] == rule_id
+                ]
+                assert results == ([] if value is None else [("GREEN", value)] * 26)
         for sequence_id, expected_count in (("T2_AXIAL", 26), ("T2_CORONAL", 24)):
             snr = next(
                 check for item in rows[f"seq:{sequence_id}"].evaluations
