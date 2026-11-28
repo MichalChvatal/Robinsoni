@@ -7,6 +7,7 @@ from dataclasses import dataclass
 class ExaminationCompletion:
     state: str
     details: tuple[str, ...] = ()
+    progress: str = "waiting"
 
 
 def _confirmed_partial(acquisitions: tuple) -> bool:
@@ -137,9 +138,12 @@ def examination_completion(
 
     if stale:
         pending.append("Čeká na zpracování přijatých snímků.")
+    progress = (
+        "deviation" if unmet else "waiting" if pending else "warning" if warnings else "ready"
+    )
     if not finalized:
         if not (pending or unmet):
-            pending.append("Požadavky splněny. Vyšetření lze uzavřít.")
+            pending.append("Požadavky splněny podle dosud přijatých dat.")
         state = "in_progress"
     elif unmet:
         state = "incomplete"
@@ -147,4 +151,4 @@ def examination_completion(
         state = "verification_pending"
     else:
         state = "done"
-    return ExaminationCompletion(state, tuple(unmet + pending + warnings))
+    return ExaminationCompletion(state, tuple(unmet + pending + warnings), progress)

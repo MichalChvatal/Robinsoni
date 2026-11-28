@@ -129,6 +129,31 @@ def effective_status(row, stale: bool) -> str:
     return "GRAY" if stale and row.status != "RED" else row.status
 
 
+def study_flow_status(snapshot) -> tuple[str, str]:
+    """Show the current protocol assessment independently of study closure."""
+    if snapshot.study_uid is None:
+        return "GRAY", "Čeká na data z MR"
+    if snapshot.failed:
+        return "RED", "Chyba zpracování snímků"
+    if snapshot.branch_id is None:
+        return "GRAY", "Rozpoznávání protokolu"
+    if snapshot.stale or snapshot.pending:
+        return "GRAY", "Probíhá zpracování snímků"
+    completion = snapshot.completion
+    if completion is None:
+        return snapshot.status, STATUS_TEXT[snapshot.status]
+    if completion.state == "incomplete":
+        return "RED", "Nesplněné požadavky"
+    if completion.state == "verification_pending":
+        return "GRAY", "Čeká na ověření úplnosti"
+    return {
+        "ready": ("GREEN", "Požadavky splněny"),
+        "warning": ("ORANGE", "Požadavky splněny s varováním"),
+        "deviation": ("RED", "Kritická odchylka od protokolu"),
+        "waiting": ("GRAY", "Čeká na vyhovující série"),
+    }[completion.progress]
+
+
 PARAMETER_NAMES = {
     "RepetitionTime": "Čas opakování (TR)",
     "EchoTime": "Čas echa (TE)",

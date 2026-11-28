@@ -6,6 +6,7 @@ import threading
 import time
 from copy import deepcopy
 from dataclasses import replace
+from pathlib import Path
 from threading import Event
 from types import SimpleNamespace
 
@@ -68,7 +69,10 @@ def test_sender_explains_intentionally_discarded_images(app, tmp_path):
 
 
 def test_live_checklist_and_completion(app, tmp_path, image, protocol_data, monkeypatch):
-    protocol_data.update(schema_version=2, mode="CLINICAL", approved_by="Software tests")
+    protocol_data.update(
+        schema_version=2, mode="CLINICAL", approved_by="Software tests",
+        overall_from_requirements_only=True,
+    )
     protocol_data["study_identifiers"] = [
         {"field": "StudyDescription", "constraint": {"kind": "exact", "value": "TEST protocol"}}
     ]
@@ -80,7 +84,11 @@ def test_live_checklist_and_completion(app, tmp_path, image, protocol_data, monk
     protocol_data["sequences"].append(optional)
     path = tmp_path / "clinical.yaml"
     path.write_text(json.dumps(protocol_data), encoding="utf-8")
-    config = ReceiverConfig(storage_root=tmp_path, single_active_study=True)
+    config = ReceiverConfig(
+        storage_root=tmp_path,
+        single_active_study=True,
+        image_quality_path=Path("config/image_quality.yaml").resolve(),
+    )
     storage = Storage(tmp_path, 0, single_active_study=True)
 
     def receive(dataset):
@@ -104,12 +112,14 @@ def test_live_checklist_and_completion(app, tmp_path, image, protocol_data, monk
         wait_for(app, lambda: window.snapshot is not None)
         assert not window.snapshot.rows and window.snapshot.completion is None
         assert "první data z MR" in window.message_label.text()
+        assert window.state_label.text() == "Čeká na data z MR"
         assert receive(image) == "stored"
         with open_worker(tmp_path, load_protocol_candidates(path), config) as worker:
             assert worker.run_once(Event()) == 0
             refresh(lambda: window.snapshot.study_uid == str(image.StudyInstanceUID))
             assert "Rozpoznává se protokol" in window.message_label.text()
             assert window.snapshot.completion is None
+            assert window.state_label.text() == "Rozpoznávání protokolu"
 
             recognized = deepcopy(image)
             recognized.SOPInstanceUID, recognized.SeriesInstanceUID = generate_uid(), generate_uid()
@@ -122,6 +132,7 @@ def test_live_checklist_and_completion(app, tmp_path, image, protocol_data, monk
                 "Vyšetření: Údaje o vyšetření zatím nejsou dostupné"
             )
             assert window.completion_label.isVisible()
+            assert window.state_label.text() == "Probíhá zpracování snímků"
             assert not window.study_panel.isVisible()
             assert not window.snapshot.history
 
@@ -139,6 +150,9 @@ def test_live_checklist_and_completion(app, tmp_path, image, protocol_data, monk
                 "Vyšetření: PROSTATA – TEST protocol"
             )
             assert "Požadavky splněny" in window.study_findings.toPlainText()
+            assert window.state_label.text() == "Požadavky splněny"
+            assert "Ke zpracování 0" in window.intake_label.text()
+            assert window.snapshot.completion.state == "in_progress"
             monkeypatch.setattr(
                 QtWidgets.QMessageBox,
                 "question",
@@ -147,6 +161,7 @@ def test_live_checklist_and_completion(app, tmp_path, image, protocol_data, monk
             monkeypatch.setattr(QtWidgets.QMessageBox, "warning", lambda *_: None)
             window.finalize_button.click()
             wait_for(app, lambda: window.completion_label.text().startswith("DONE"))
+            assert window.state_label.text() == "Požadavky splněny"
 
             # New data on the same study invalidates the verdict immediately.
             recognized.SOPInstanceUID, recognized.SeriesInstanceUID = generate_uid(), generate_uid()
@@ -154,14 +169,18 @@ def test_live_checklist_and_completion(app, tmp_path, image, protocol_data, monk
             assert receive(recognized) == "stored"
             refresh(lambda: window.snapshot.stale)
             assert window.completion_label.text().startswith("Vyšetření: ")
+            assert window.state_label.text() == "Probíhá zpracování snímků"
+            assert "Ke zpracování 1" in window.intake_label.text()
             assert worker.run_once(Event()) == 0
             refresh(lambda: window.snapshot.rows[0].status == "ORANGE")
+            assert window.state_label.text() == "Požadavky splněny s varováním"
 
             recognized.SOPInstanceUID, recognized.SeriesInstanceUID = generate_uid(), generate_uid()
             recognized.RepetitionTime = 2000
             assert receive(recognized) == "stored"
             assert worker.run_once(Event()) == 0
             refresh(lambda: window.snapshot.rows[0].status == "RED")
+            assert window.state_label.text() == "Kritická odchylka od protokolu"
 
             replacement = deepcopy(image)
             replacement.StudyInstanceUID = generate_uid()
@@ -172,9 +191,11 @@ def test_live_checklist_and_completion(app, tmp_path, image, protocol_data, monk
             assert worker.run_once(Event()) == 0
             refresh(lambda: window.snapshot.study_uid == str(replacement.StudyInstanceUID))
             assert [row.status for row in window.snapshot.rows] == ["GRAY", "GRAY"]
+            assert window.state_label.text() == "Čeká na vyhovující série"
             assert receive(recognized) == "discarded"
             window.finalize_button.click()
             wait_for(app, lambda: window.completion_label.text().startswith("INCOMPLETE"))
+            assert window.state_label.text() == "Nesplněné požadavky"
             assert "Chybí povinná sekvence: DEMO T2" in window.study_findings.toPlainText()
     finally:
         close_window(app, window)

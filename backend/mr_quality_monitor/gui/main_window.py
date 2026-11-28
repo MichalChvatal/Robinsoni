@@ -43,6 +43,7 @@ from .presentation import (
     effective_status,
     reason_text,
     sequence_layer,
+    study_flow_status,
 )
 from .sequence_detail import (
     BADGE_TOOLTIPS_ROLE,
@@ -207,6 +208,9 @@ class MainWindow(QMainWindow):
         outer.addLayout(selectors)
         self.state_label = label("Čeká na data", "stateBadge")
         outer.addWidget(self.state_label)
+        self.intake_label = label("")
+        self.intake_label.hide()
+        outer.addWidget(self.intake_label)
         startup_text = (
             "Čeká na první data z MR."
             if self.config.single_active_study else "Načítám místní přehled…"
@@ -332,6 +336,7 @@ class MainWindow(QMainWindow):
         self.finalize_button.hide()
         self.study_findings.hide()
         self.completion_label.hide()
+        self.intake_label.hide()
         self.detail_dialog.close()
         self.detail.show_row(None)
         self.patient_label.setText("Pacient: načítám…")
@@ -412,7 +417,13 @@ class MainWindow(QMainWindow):
             self.date_label.setText("Datum studie: " + snapshot.study_date)
             self.scanner_label.setText("MR přístroj: " + snapshot.scanner)
             self.protocol_label.setText("Protokol: " + snapshot.protocol_name)
-            self._state(snapshot.status)
+            self._state(*study_flow_status(snapshot))
+            queued = snapshot.pending - snapshot.failed
+            self.intake_label.setText(
+                f"Přijato {snapshot.received} objektů • Ke zpracování {queued}"
+                + (f" • Chyby {snapshot.failed}" if snapshot.failed else "")
+            )
+            self.intake_label.setVisible(snapshot.study_uid is not None)
             self.message_label.setText(snapshot.message)
             self.message_label.setVisible(bool(snapshot.message))
             completion_labels = {
@@ -449,6 +460,7 @@ class MainWindow(QMainWindow):
             )
             self.message_label.show()
             self.completion_label.hide()
+            self.intake_label.hide()
             self._state(
                 "RED" if self.snapshot and self.snapshot.status == "RED" else "GRAY",
                 "Přehled není aktuální",

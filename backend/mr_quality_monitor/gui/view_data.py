@@ -50,6 +50,7 @@ class MonitorSnapshot:
     study_rows: tuple[MonitorRow, ...] = ()
     completion: ExaminationCompletion | None = None
     examination_name: str = ""
+    failed: int = 0
 
 
 def known(record: dict, name: str):
@@ -319,6 +320,7 @@ class MonitorReader:
             study_rows,
             completion,
             examination_name,
+            failed,
         )
 
     def _run_data(self, db, run):
