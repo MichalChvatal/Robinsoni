@@ -2,7 +2,7 @@
 # The existing filename is retained for application startup configuration.
 schema_version: 2
 protocol_id: PROSTATE_MOU_WORKPLACE
-version: "1.5"
+version: "1.6"
 mode: CLINICAL
 display_name: "MRI prostaty – kritéria pracoviště MOÚ"
 author: "MR Quality Monitor"
@@ -13,7 +13,7 @@ overall_from_requirements_only: true
 study_identifiers:
   - {field: BodyPartExamined, constraint: {kind: contains, value: PROSTATE, case_sensitive: false}}
   - {field: StudyDescription, constraint: {kind: contains, value: Prostat, case_sensitive: false}}
-  - {field: ProtocolName, constraint: {kind: one_of, values: [t2_tse_sag_DRB, t2_tse_cor, t2_tse_tra, ep2d_diff_zoomit_b50_800_tra_DRB, AA_Prostate_Segm]}}
+  - {field: ProtocolName, constraint: {kind: one_of, values: [t2_tse_sag_DRB, t2_tse_sag, t2_tse_cor, t2_tse_tra, t2_tse_tra_320_p2, ep2d_diff_zoomit_b50_800_tra_DRB, resolve_b50_b1000_tra_calc1400, AA_Prostate_Segm]}}
 
 sequences:
   - sequence_id: T2_AXIAL
@@ -29,6 +29,10 @@ sequences:
       - &mr {field: Modality, constraint: {kind: exact, value: MR}}
       - {field: ProtocolName, constraint: {kind: exact, value: t2_tse_tra}}
       - {field: SequenceName, constraint: {kind: exact, value: "*tse2d1_16"}}
+    preferred_identifiers:
+      - *mr
+      - {field: ProtocolName, constraint: {kind: one_of, values: [t2_tse_tra, t2_tse_tra_320_p2]}}
+      - {field: SequenceName, constraint: {kind: exact, value: "*tse2d1_23"}}
     parameters:
       - rule_id: t2_slice_thickness
         field: SliceThickness
@@ -75,6 +79,10 @@ sequences:
       - *mr
       - {field: ProtocolName, constraint: {kind: exact, value: t2_tse_cor}}
       - {field: SequenceName, constraint: {kind: exact, value: "*tse2d1_16"}}
+    preferred_identifiers:
+      - *mr
+      - {field: ProtocolName, constraint: {kind: exact, value: t2_tse_cor}}
+      - {field: SequenceName, constraint: {kind: exact, value: "*tse2d1_25"}}
 
   - sequence_id: T2_SAGITTAL
     display_name: "T2W SAG"
@@ -89,6 +97,10 @@ sequences:
       - *mr
       - {field: ProtocolName, constraint: {kind: exact, value: t2_tse_sag_DRB}}
       - {field: SequenceName, constraint: {kind: exact, value: "*tse2d1_17"}}
+    preferred_identifiers:
+      - *mr
+      - {field: ProtocolName, constraint: {kind: exact, value: t2_tse_sag}}
+      - {field: SequenceName, constraint: {kind: exact, value: "*tse2d1_23"}}
 
   - sequence_id: DWI_LOW_B
     display_name: "DWI – nízká b-hodnota"
@@ -103,6 +115,11 @@ sequences:
       - *mr
       - &dwi_protocol {field: ProtocolName, constraint: {kind: exact, value: ep2d_diff_zoomit_b50_800_tra_DRB}}
       - {field: SequenceName, constraint: {kind: exact, value: "*ez_b50t"}}
+    preferred_identifiers:
+      - *mr
+      - &resolve_protocol {field: ProtocolName, constraint: {kind: exact, value: resolve_b50_b1000_tra_calc1400}}
+      - {field: SequenceName, constraint: {kind: exact, value: "*re_b50t"}}
+      - {field: DiffusionImageKind, constraint: {kind: exact, value: DWI}}
     parameters:
       - &dwi_slice_thickness
         rule_id: dwi_slice_thickness
@@ -138,6 +155,11 @@ sequences:
       - *mr
       - *dwi_protocol
       - {field: SequenceName, constraint: {kind: exact, value: "*ez_b800t"}}
+    preferred_identifiers:
+      - *mr
+      - *resolve_protocol
+      - {field: SequenceName, constraint: {kind: exact, value: "*re_b1000t"}}
+      - {field: DiffusionImageKind, constraint: {kind: exact, value: DWI}}
     parameters:
       - *dwi_slice_thickness
       - *dwi_slice_gap
@@ -161,6 +183,11 @@ sequences:
       - *mr
       - *dwi_protocol
       - {field: SequenceName, constraint: {kind: exact, value: "*ez_b50_800"}}
+    preferred_identifiers:
+      - *mr
+      - *resolve_protocol
+      - {field: SequenceName, constraint: {kind: exact, value: "*re_b50_1000"}}
+      - {field: DiffusionImageKind, constraint: {kind: exact, value: ADC}}
     parameters: [*dwi_slice_thickness, *dwi_slice_gap]
 
   - sequence_id: DWI_HIGH_B
@@ -176,6 +203,11 @@ sequences:
       - *mr
       - *dwi_protocol
       - {field: SequenceName, constraint: {kind: exact, value: "*ez_calc_b2000"}}
+    preferred_identifiers:
+      - *mr
+      - *resolve_protocol
+      - {field: SequenceName, constraint: {kind: exact, value: "*re_calc_b1400"}}
+      - {field: DiffusionImageKind, constraint: {kind: exact, value: DWI}}
     parameters:
       - *dwi_slice_thickness
       - *dwi_slice_gap
