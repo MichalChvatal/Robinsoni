@@ -1,0 +1,24 @@
+# Local development configuration. Relative paths are relative to this file.
+host: 127.0.0.1
+port: 11112
+ae_title: MR_QUALITY
+allowed_calling_aet: MR_TEST
+allowed_peer_ip: 127.0.0.1
+storage_root: ../runtime
+single_active_study: true
+protocol_path: protocols
+minimum_free_bytes: 104857600
+maximum_associations: 4
+network_timeout_seconds: 30
+b_value_tag_order:
+  - "0019,100C"
+  - "0021,1105"
+image_quality_path: image_quality.yaml
+pacs:
+  enabled: false
+  host: 127.0.0.1
+  port: 11113
+  called_aet: PACS_SCP
+  calling_aet: MR_BUDDY
+  auto_forward_clean: true
+  require_manual_approval_on_issues: true

@@ -1,0 +1,422 @@
+# Public-standard reference profile. This is NOT a locally approved scanner protocol.
+# Source: ACR–ESUR–AdMeTech, PI-RADS v2.1 (2019), Section I.B and Section IV.
+# ACR lists PI-RADS v2.1 as the current release: https://www.acr.org/Clinical-Resources/Clinical-Tools-and-Reference/Reporting-and-Data-Systems/PI-RADS
+# Official document: https://www.acr.org/-/media/ACR/Files/RADS/PI-RADS/PIRADS-V2-1.pdf
+# T2W selectors use DICOM orientation and T2 evidence from available headers.
+# DWI uses DICOM image/frame types and b-values, with exact MOÚ aliases for local export.
+# The DCE selector still depends on the scanner's series labels.
+# Review anatomical coverage, contrast delivery, and ADC source images where
+# the export does not provide the evidence needed for automatic verification.
+schema_version: 2
+protocol_id: PROSTATE_PIRADS_V21
+version: "1.4"
+mode: CLINICAL
+display_name: "Prostate MRI — PI-RADS v2.1 reference profile"
+author: "ACR–ESUR–AdMeTech PI-RADS Steering Committee (source standard)"
+source: "ACR-ESUR-AdMeTech, PI-RADS v2.1 (2019), Section I.B and Section IV"
+approved_by: "Source attribution only; NOT locally approved for clinical deployment"
+
+study_identifiers:
+  - {field: BodyPartExamined, constraint: {kind: contains, value: PROSTATE, case_sensitive: false}}
+  - {field: StudyDescription, constraint: {kind: contains, value: Prostat, case_sensitive: false}}
+
+sequences:
+  # PI-RADS: axial (straight or oblique along prostate long axis) plus at least
+  # one orthogonal plane.
+  - sequence_id: T2_AXIAL
+    display_name: "T2W axial / oblique axial"
+    order: 1
+    required: true
+    group: T2W
+    role: t2w_axial
+    image_required: true
+    completion: {mode: geometric_stack, min_members: 1}
+    geometry_severity: critical
+    identifiers:
+      - {field: Modality, constraint: {kind: exact, value: MR}}
+      - &not_diffusion {field: DiffusionImageKind, constraint: {kind: exact, value: OTHER}}
+      - {field: OrientationLabel, constraint: {kind: exact, value: TRA}}
+    any_identifiers: &t2_identifiers
+      - {field: ImageType, components: any, constraint: {kind: contains, value: T2, case_sensitive: false}}
+      - {field: SeriesDescription, constraint: {kind: contains, value: T2, case_sensitive: false}}
+      - {field: ProtocolName, constraint: {kind: contains, value: T2, case_sensitive: false}}
+    parameters: &t2_parameters
+      - rule_id: t2_slice_thickness
+        field: SliceThickness
+        unit: mm
+        constraint: {kind: target, target: 3.0, tolerance: 0.0, tolerance_kind: absolute}
+        severity: critical
+        on_missing: critical
+        action: "PI-RADS v2.1: acquire 3 mm T2W slices"
+      - rule_id: t2_slice_gap
+        field: SliceGap
+        unit: mm
+        constraint: {kind: target, target: 0.0, tolerance: 0.0, tolerance_kind: absolute}
+        severity: critical
+        on_missing: critical
+        action: "PI-RADS v2.1: use no gap between T2W slices"
+      - rule_id: t2_fov
+        field: FieldOfView
+        unit: mm
+        components: all
+        constraint: {kind: range, minimum: 120.0, maximum: 200.0}
+        severity: warning
+        on_missing: warning
+        action: "Review T2W FOV; PI-RADS gives a general 120–200 mm range and requires prostate/seminal-vesicle coverage"
+      - rule_id: t2_phase_resolution
+        field: PhaseResolution
+        unit: mm
+        constraint: {kind: range, minimum: 0.0, maximum: 0.7}
+        severity: critical
+        on_missing: warning
+        action: "PI-RADS v2.1: T2W phase in-plane dimension ≤0.7 mm"
+      - rule_id: t2_frequency_resolution
+        field: FrequencyResolution
+        unit: mm
+        constraint: {kind: range, minimum: 0.0, maximum: 0.4}
+        severity: critical
+        on_missing: warning
+        action: "PI-RADS v2.1: T2W frequency in-plane dimension ≤0.4 mm"
+
+  - sequence_id: T2_CORONAL
+    display_name: "T2W coronal orthogonal plane"
+    order: 2
+    required: false
+    group: T2W
+    role: t2w_coronal
+    image_required: true
+    completion: {mode: geometric_stack, min_members: 1}
+    geometry_severity: critical
+    identifiers:
+      - {field: Modality, constraint: {kind: exact, value: MR}}
+      - *not_diffusion
+      - {field: OrientationLabel, constraint: {kind: exact, value: COR}}
+    any_identifiers: *t2_identifiers
+    parameters: *t2_parameters
+
+  - sequence_id: T2_SAGITTAL
+    display_name: "T2W sagittal orthogonal plane"
+    order: 3
+    required: false
+    group: T2W
+    role: t2w_sagittal
+    image_required: true
+    completion: {mode: geometric_stack, min_members: 1}
+    geometry_severity: critical
+    identifiers:
+      - {field: Modality, constraint: {kind: exact, value: MR}}
+      - *not_diffusion
+      - {field: OrientationLabel, constraint: {kind: exact, value: SAG}}
+    any_identifiers: *t2_identifiers
+    parameters: *t2_parameters
+
+  # The low and intermediate sets are recommended when ADC is acquired using
+  # only two b-values. Additional ADC input sets are allowed.
+
+  - sequence_id: DWI_LOW_B
+    display_name: "DWI low-b image set"
+    order: 4
+    required: false
+    group: DWI
+    role: dwi_low_b
+    image_required: true
+    completion: {mode: geometric_stack, min_members: 1}
+    geometry_severity: critical
+    identifiers:
+      - &dwi_mr {field: Modality, constraint: {kind: exact, value: MR}}
+      - &dwi_kind {field: DiffusionImageKind, constraint: {kind: exact, value: DWI}}
+      - {field: DiffusionBValue, unit: s/mm2, constraint: {kind: range, minimum: 0.0, maximum: 100.0}}
+    preferred_identifiers:
+      - *dwi_mr
+      - &dwi_protocol {field: ProtocolName, constraint: {kind: exact, value: ep2d_diff_zoomit_b50_800_tra_DRB}}
+      - {field: SequenceName, constraint: {kind: exact, value: "*ez_b50t"}}
+    parameters:
+      - &dwi_slice_thickness
+        rule_id: dwi_slice_thickness
+        field: SliceThickness
+        unit: mm
+        constraint: {kind: range, minimum: 0.0, maximum: 4.0}
+        severity: critical
+        on_missing: critical
+        action: "Nastavte tloušťku difuzních řezů nejvýše na 4 mm."
+      - &dwi_slice_gap
+        rule_id: dwi_slice_gap
+        field: SliceGap
+        unit: mm
+        constraint: {kind: target, target: 0.0, tolerance: 0.0, tolerance_kind: absolute}
+        severity: critical
+        on_missing: critical
+        action: "Ověřte, že rozestup středů řezů odpovídá tloušťce řezu."
+      - &dwi_fov
+        rule_id: dwi_fov
+        field: FieldOfView
+        unit: mm
+        components: all
+        constraint: {kind: range, minimum: 160.0, maximum: 220.0}
+        severity: critical
+        on_missing: warning
+        action: "Review DWI FOV against PI-RADS v2.1's 160–220 mm range"
+      - &dwi_phase_resolution
+        rule_id: dwi_phase_resolution
+        field: PhaseResolution
+        unit: mm
+        constraint: {kind: range, minimum: 0.0, maximum: 2.5}
+        severity: critical
+        on_missing: warning
+        action: "PI-RADS v2.1: DWI phase in-plane dimension ≤2.5 mm"
+      - &dwi_frequency_resolution
+        rule_id: dwi_frequency_resolution
+        field: FrequencyResolution
+        unit: mm
+        constraint: {kind: range, minimum: 0.0, maximum: 2.5}
+        severity: critical
+        on_missing: warning
+        action: "PI-RADS v2.1: DWI frequency in-plane dimension ≤2.5 mm"
+      - &dwi_te
+        rule_id: dwi_te
+        field: EchoTime
+        unit: ms
+        constraint: {kind: limit, bound: maximum, value: 90.0}
+        on_missing: warning
+        action: "PI-RADS v2.1: use an echo time of 90 ms or less for DWI"
+      - &dwi_tr
+        rule_id: dwi_tr
+        field: RepetitionTime
+        unit: ms
+        constraint: {kind: limit, bound: minimum, value: 3000.0}
+        on_missing: warning
+        action: "PI-RADS v2.1: use a repetition time of at least 3000 ms for DWI"
+      - rule_id: b_value
+        field: DiffusionBValue
+        unit: s/mm2
+        constraint: {kind: range, minimum: 0.0, maximum: 100.0}
+        on_missing: critical
+        action: "Ověřte nízkou b-hodnotu (0–100 s/mm²)."
+
+  - sequence_id: DWI_INTERMEDIATE_B
+    display_name: "DWI intermediate-b image set"
+    order: 5
+    required: false
+    group: DWI
+    role: dwi_int_b
+    image_required: true
+    completion: {mode: geometric_stack, min_members: 1}
+    geometry_severity: critical
+    identifiers:
+      - *dwi_mr
+      - *dwi_kind
+      - {field: DiffusionBValue, unit: s/mm2, constraint: {kind: range, minimum: 800.0, maximum: 1000.0}}
+    preferred_identifiers:
+      - *dwi_mr
+      - *dwi_protocol
+      - {field: SequenceName, constraint: {kind: exact, value: "*ez_b800t"}}
+    parameters:
+      - *dwi_slice_thickness
+      - *dwi_slice_gap
+      - *dwi_fov
+      - *dwi_phase_resolution
+      - *dwi_frequency_resolution
+      - *dwi_te
+      - *dwi_tr
+      - rule_id: b_value
+        field: DiffusionBValue
+        unit: s/mm2
+        constraint: {kind: range, minimum: 800.0, maximum: 1000.0}
+        on_missing: critical
+        action: "Ověřte střední b-hodnotu (800–1000 s/mm²)."
+
+  - sequence_id: DWI_ADC
+    display_name: "DWI-derived ADC map"
+    order: 6
+    required: true
+    group: DWI
+    role: dwi_adc
+    image_required: true
+    completion: {mode: geometric_stack, min_members: 1}
+    geometry_severity: critical
+    identifiers:
+      - *dwi_mr
+      - {field: DiffusionImageKind, constraint: {kind: exact, value: ADC}}
+    preferred_identifiers:
+      - *dwi_mr
+      - *dwi_protocol
+      - {field: SequenceName, constraint: {kind: exact, value: "*ez_b50_800"}}
+    parameters:
+      - *dwi_slice_thickness
+      - *dwi_slice_gap
+      - *dwi_fov
+      - *dwi_phase_resolution
+      - *dwi_frequency_resolution
+
+  - sequence_id: DWI_HIGH_B
+    display_name: "DWI high-b image set"
+    order: 7
+    required: true
+    group: DWI
+    role: dwi_high_b
+    image_required: true
+    completion: {mode: geometric_stack, min_members: 1}
+    geometry_severity: critical
+    identifiers:
+      - *dwi_mr
+      - *dwi_kind
+      - {field: DiffusionBValue, unit: s/mm2, constraint: {kind: limit, bound: minimum, value: 1400.0}}
+    preferred_identifiers:
+      - *dwi_mr
+      - *dwi_protocol
+      - {field: SequenceName, constraint: {kind: exact, value: "*ez_calc_b2000"}}
+    parameters:
+      - *dwi_slice_thickness
+      - *dwi_slice_gap
+      - *dwi_fov
+      - *dwi_phase_resolution
+      - *dwi_frequency_resolution
+      - rule_id: dwi_te
+        field: EchoTime
+        unit: ms
+        constraint: {kind: limit, bound: maximum, value: 90.0}
+        skip_when: &calculated_dwi {field: ImageType, components: any, constraint: {kind: exact, value: CALC_BVALUE}}
+        on_missing: warning
+        action: "PI-RADS v2.1: verify the echo time of the high-b acquisition"
+      - rule_id: dwi_tr
+        field: RepetitionTime
+        unit: ms
+        constraint: {kind: limit, bound: minimum, value: 3000.0}
+        skip_when: *calculated_dwi
+        on_missing: warning
+        action: "PI-RADS v2.1: verify the repetition time of the high-b acquisition"
+      - rule_id: b_value
+        field: DiffusionBValue
+        unit: s/mm2
+        constraint: {kind: limit, bound: minimum, value: 1400.0}
+        on_missing: critical
+        action: "Ověřte vysokou b-hodnotu (alespoň 1400 s/mm²)."
+
+  # DCE uses phase indices with DICOM time offsets or acquisition timestamps.
+  # Contrast delivery and anatomical coverage require independent verification.
+  - sequence_id: DCE_T1
+    display_name: "DCE T1W (mpMRI)"
+    order: 8
+    required: true
+    group: DCE
+    role: dce_t1
+    image_required: true
+    completion: {mode: geometric_stack, min_members: 1}
+    geometry_severity: critical
+    identifiers: &dce_identity
+      - {field: Modality, constraint: {kind: exact, value: MR}}
+      - *not_diffusion
+      - {field: SeriesDescription, constraint: {kind: contains, value: DCE, case_sensitive: false}}
+      - {field: SeriesDescription, constraint: {kind: contains, value: T1, case_sensitive: false}}
+    preferred_identifiers: *dce_identity
+    parameters:
+      - rule_id: dce_tr
+        field: RepetitionTime
+        unit: ms
+        constraint: {kind: exclusive_limit, bound: maximum, value: 100.0}
+        on_missing: warning
+        action: "PI-RADS v2.1: use DCE TR below 100 ms"
+      - rule_id: dce_te
+        field: EchoTime
+        unit: ms
+        constraint: {kind: exclusive_limit, bound: maximum, value: 5.0}
+        on_missing: warning
+        action: "PI-RADS v2.1: use DCE TE below 5 ms"
+      - rule_id: dce_slice_thickness
+        field: SliceThickness
+        unit: mm
+        constraint: {kind: target, target: 3.0, tolerance: 0.0, tolerance_kind: absolute}
+        severity: critical
+        on_missing: critical
+        action: "PI-RADS v2.1: DCE slice thickness 3 mm"
+      - rule_id: dce_slice_gap
+        field: SliceGap
+        unit: mm
+        constraint: {kind: target, target: 0.0, tolerance: 0.0, tolerance_kind: absolute}
+        severity: critical
+        on_missing: warning
+        action: "PI-RADS v2.1: acquire DCE without a slice gap"
+      - rule_id: dce_pixel_spacing
+        field: PixelSpacing
+        unit: mm
+        components: all
+        constraint: {kind: range, minimum: 0.0, maximum: 2.0}
+        severity: critical
+        on_missing: warning
+        action: "PI-RADS v2.1: DCE in-plane dimension ≤2 mm in both directions"
+
+  - sequence_id: DWI_ADDITIONAL_B
+    display_name: "DWI additional ADC input b-value set"
+    order: 9
+    required: false
+    group: DWI
+    role: dwi_int_b
+    image_required: true
+    completion: {mode: geometric_stack, min_members: 1}
+    geometry_severity: critical
+    identifiers:
+      - *dwi_mr
+      - *dwi_kind
+      - {field: DiffusionBValue, unit: s/mm2, constraint: {kind: exclusive_limit, bound: minimum, value: 100.0}}
+      - {field: DiffusionBValue, unit: s/mm2, constraint: {kind: exclusive_limit, bound: maximum, value: 800.0}}
+    parameters:
+      - *dwi_slice_thickness
+      - *dwi_slice_gap
+      - *dwi_fov
+      - *dwi_phase_resolution
+      - *dwi_frequency_resolution
+      - *dwi_te
+      - *dwi_tr
+      - rule_id: b_value
+        field: DiffusionBValue
+        unit: s/mm2
+        constraint: {kind: range, minimum: 100.0, maximum: 800.0}
+        on_missing: critical
+        action: "Verify the additional ADC input b-value"
+
+  # Precontrast T1W is recognized when its series label identifies it explicitly.
+  - sequence_id: T1_AXIAL
+    display_name: "T1W axial (precontrast)"
+    order: 10
+    required: true
+    group: T1W
+    role: t1w_axial
+    image_required: false
+    completion: {mode: geometric_stack, min_members: 1}
+    geometry_severity: critical
+    identifiers: &t1_identity
+      - *dwi_mr
+      - *not_diffusion
+      - {field: OrientationLabel, constraint: {kind: exact, value: TRA}}
+      - {field: SeriesDescription, constraint: {kind: contains, value: T1, case_sensitive: false}}
+      - {field: SeriesDescription, constraint: {kind: excludes, value: DCE, case_sensitive: false}}
+    preferred_identifiers: *t1_identity
+    any_identifiers:
+      - {field: SeriesDescription, constraint: {kind: contains, value: precontrast, case_sensitive: false}}
+      - {field: SeriesDescription, constraint: {kind: contains, value: pre-contrast, case_sensitive: false}}
+      - {field: SeriesDescription, constraint: {kind: contains, value: pre contrast, case_sensitive: false}}
+
+study_rules:
+  min_valid_groups:
+    - rule_id: t2_axial_plus_orthogonal
+      group: T2W
+      min_valid_count: 2
+      preferred_sequence_id: T2_AXIAL
+      missing_preferred_severity: critical
+      severity: critical
+      action: "Acquire axial/oblique axial T2W and at least one orthogonal T2W plane"
+  geometry_alignments:
+    # PI-RADS requires similar planes and gives no numerical angular tolerance.
+    # The 5 degree threshold is a local warning threshold.
+    - rule_id: pirads_axial_plane_alignment
+      reference_sequence_id: T2_AXIAL
+      target_sequence_ids: [T1_AXIAL, DWI_LOW_B, DWI_INTERMEDIATE_B, DWI_ADDITIONAL_B, DWI_ADC, DWI_HIGH_B, DCE_T1]
+      plane_angle_tolerance_degrees: 5.0
+      severity: warning
+      action: "Review axial imaging plane alignment across T1W, T2W, DWI and DCE"
+  dynamic_timing:
+    - rule_id: pirads_dce_timing
+      sequence_id: DCE_T1
+      max_interval_s: 15.0
+      min_duration_s: 120.0
+      action: "Verify DCE sampling interval and total observation duration"

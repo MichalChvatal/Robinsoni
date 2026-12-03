@@ -1,0 +1,252 @@
+# Local prostate MRI criteria supplied by the workplace.
+# The existing filename is retained for application startup configuration.
+schema_version: 2
+protocol_id: PROSTATE_MOU_WORKPLACE
+version: "1.6"
+mode: CLINICAL
+display_name: "MRI prostaty – kritéria pracoviště MOÚ"
+author: "MR Quality Monitor"
+source: "Kritéria pracoviště dodaná uživatelem"
+approved_by: "Formální schválení pracoviště nebylo doloženo"
+overall_from_requirements_only: true
+
+study_identifiers:
+  - {field: BodyPartExamined, constraint: {kind: contains, value: PROSTATE, case_sensitive: false}}
+  - {field: StudyDescription, constraint: {kind: contains, value: Prostat, case_sensitive: false}}
+  - {field: ProtocolName, constraint: {kind: one_of, values: [t2_tse_sag_DRB, t2_tse_sag, t2_tse_cor, t2_tse_tra, t2_tse_tra_320_p2, ep2d_diff_zoomit_b50_800_tra_DRB, resolve_b50_b1000_tra_calc1400, AA_Prostate_Segm]}}
+
+sequences:
+  - sequence_id: T2_AXIAL
+    display_name: "T2W TRA"
+    order: 1
+    required: false
+    group: T2W
+    role: t2w_axial
+    image_required: true
+    completion: &stack {mode: geometric_stack, min_members: 1}
+    geometry_severity: critical
+    identifiers:
+      - &mr {field: Modality, constraint: {kind: exact, value: MR}}
+      - {field: ProtocolName, constraint: {kind: exact, value: t2_tse_tra}}
+      - {field: SequenceName, constraint: {kind: exact, value: "*tse2d1_16"}}
+    preferred_identifiers:
+      - *mr
+      - {field: ProtocolName, constraint: {kind: one_of, values: [t2_tse_tra, t2_tse_tra_320_p2]}}
+      - {field: SequenceName, constraint: {kind: exact, value: "*tse2d1_23"}}
+    parameters:
+      - rule_id: t2_slice_thickness
+        field: SliceThickness
+        unit: mm
+        constraint: {kind: limit, bound: maximum, value: 3.0}
+        on_missing: critical
+        action: "Ověřte tloušťku T2W TRA, nejvýše 3 mm."
+      - rule_id: t2_slice_gap
+        field: SliceGap
+        unit: mm
+        constraint: {kind: target, target: 0, tolerance: 0, tolerance_kind: absolute}
+        on_missing: critical
+        action: "Zkontrolujte nulovou mezeru mezi řezy T2W TRA."
+      - rule_id: t2_fov
+        field: FieldOfView
+        unit: mm
+        components: all
+        constraint: {kind: range, minimum: 120.0, maximum: 200.0}
+        on_missing: critical
+        action: "Ověřte FOV 120–200 mm v obou směrech."
+      - rule_id: t2_phase_resolution
+        field: PhaseResolution
+        unit: mm
+        constraint: {kind: limit, bound: maximum, value: 0.7}
+        on_missing: critical
+        action: "Ověřte fázové rozlišení T2W TRA, nejvýše 0,7 mm."
+      - rule_id: t2_frequency_resolution
+        field: FrequencyResolution
+        unit: mm
+        constraint: {kind: limit, bound: maximum, value: 0.7}
+        on_missing: critical
+        action: "Ověřte frekvenční rozlišení T2W TRA, nejvýše 0,7 mm."
+
+  - sequence_id: T2_CORONAL
+    display_name: "T2W COR"
+    order: 2
+    required: false
+    group: T2W
+    role: t2w_coronal
+    image_required: true
+    completion: *stack
+    geometry_severity: critical
+    identifiers:
+      - *mr
+      - {field: ProtocolName, constraint: {kind: exact, value: t2_tse_cor}}
+      - {field: SequenceName, constraint: {kind: exact, value: "*tse2d1_16"}}
+    preferred_identifiers:
+      - *mr
+      - {field: ProtocolName, constraint: {kind: exact, value: t2_tse_cor}}
+      - {field: SequenceName, constraint: {kind: exact, value: "*tse2d1_25"}}
+
+  - sequence_id: T2_SAGITTAL
+    display_name: "T2W SAG"
+    order: 3
+    required: false
+    group: T2W
+    role: t2w_sagittal
+    image_required: true
+    completion: *stack
+    geometry_severity: critical
+    identifiers:
+      - *mr
+      - {field: ProtocolName, constraint: {kind: exact, value: t2_tse_sag_DRB}}
+      - {field: SequenceName, constraint: {kind: exact, value: "*tse2d1_17"}}
+    preferred_identifiers:
+      - *mr
+      - {field: ProtocolName, constraint: {kind: exact, value: t2_tse_sag}}
+      - {field: SequenceName, constraint: {kind: exact, value: "*tse2d1_23"}}
+
+  - sequence_id: DWI_LOW_B
+    display_name: "DWI – nízká b-hodnota"
+    order: 4
+    required: true
+    group: DWI
+    role: dwi_low_b
+    image_required: true
+    completion: *stack
+    geometry_severity: critical
+    identifiers:
+      - *mr
+      - &dwi_protocol {field: ProtocolName, constraint: {kind: exact, value: ep2d_diff_zoomit_b50_800_tra_DRB}}
+      - {field: SequenceName, constraint: {kind: exact, value: "*ez_b50t"}}
+    preferred_identifiers:
+      - *mr
+      - &resolve_protocol {field: ProtocolName, constraint: {kind: exact, value: resolve_b50_b1000_tra_calc1400}}
+      - {field: SequenceName, constraint: {kind: exact, value: "*re_b50t"}}
+      - {field: DiffusionImageKind, constraint: {kind: exact, value: DWI}}
+    parameters:
+      - &dwi_slice_thickness
+        rule_id: dwi_slice_thickness
+        field: SliceThickness
+        unit: mm
+        constraint: {kind: limit, bound: maximum, value: 4.0}
+        on_missing: critical
+        action: "Ověřte tloušťku difuzních řezů, nejvýše 4 mm."
+      - &dwi_slice_gap
+        rule_id: dwi_slice_gap
+        field: SliceGap
+        unit: mm
+        constraint: {kind: target, target: 0, tolerance: 0, tolerance_kind: absolute}
+        on_missing: critical
+        action: "Zkontrolujte nulovou mezeru mezi difuzními řezy."
+      - rule_id: b_value
+        field: DiffusionBValue
+        unit: s/mm2
+        constraint: {kind: range, minimum: 0.0, maximum: 100.0}
+        on_missing: critical
+        action: "Ověřte nízkou b-hodnotu (0–100 s/mm²)."
+
+  - sequence_id: DWI_INTERMEDIATE_B
+    display_name: "DWI – střední b-hodnota"
+    order: 5
+    required: true
+    group: DWI
+    role: dwi_int_b
+    image_required: true
+    completion: *stack
+    geometry_severity: critical
+    identifiers:
+      - *mr
+      - *dwi_protocol
+      - {field: SequenceName, constraint: {kind: exact, value: "*ez_b800t"}}
+    preferred_identifiers:
+      - *mr
+      - *resolve_protocol
+      - {field: SequenceName, constraint: {kind: exact, value: "*re_b1000t"}}
+      - {field: DiffusionImageKind, constraint: {kind: exact, value: DWI}}
+    parameters:
+      - *dwi_slice_thickness
+      - *dwi_slice_gap
+      - rule_id: b_value
+        field: DiffusionBValue
+        unit: s/mm2
+        constraint: {kind: range, minimum: 800.0, maximum: 1000.0}
+        on_missing: critical
+        action: "Ověřte střední b-hodnotu (800–1000 s/mm²)."
+
+  - sequence_id: DWI_ADC
+    display_name: "DWI – mapa ADC"
+    order: 6
+    required: true
+    group: DWI
+    role: dwi_adc
+    image_required: true
+    completion: *stack
+    geometry_severity: critical
+    identifiers:
+      - *mr
+      - *dwi_protocol
+      - {field: SequenceName, constraint: {kind: exact, value: "*ez_b50_800"}}
+    preferred_identifiers:
+      - *mr
+      - *resolve_protocol
+      - {field: SequenceName, constraint: {kind: exact, value: "*re_b50_1000"}}
+      - {field: DiffusionImageKind, constraint: {kind: exact, value: ADC}}
+    parameters: [*dwi_slice_thickness, *dwi_slice_gap]
+
+  - sequence_id: DWI_HIGH_B
+    display_name: "DWI – vysoká b-hodnota"
+    order: 7
+    required: true
+    group: DWI
+    role: dwi_high_b
+    image_required: true
+    completion: *stack
+    geometry_severity: critical
+    identifiers:
+      - *mr
+      - *dwi_protocol
+      - {field: SequenceName, constraint: {kind: exact, value: "*ez_calc_b2000"}}
+    preferred_identifiers:
+      - *mr
+      - *resolve_protocol
+      - {field: SequenceName, constraint: {kind: exact, value: "*re_calc_b1400"}}
+      - {field: DiffusionImageKind, constraint: {kind: exact, value: DWI}}
+    parameters:
+      - *dwi_slice_thickness
+      - *dwi_slice_gap
+      - rule_id: b_value
+        field: DiffusionBValue
+        unit: s/mm2
+        constraint: {kind: limit, bound: minimum, value: 1400.0}
+        on_missing: critical
+        action: "Ověřte vysokou b-hodnotu (nejméně 1400 s/mm²)."
+
+  # The source series is an MR image. The explicitly labelled MASK is the ROI.
+  - sequence_id: PROSTATE_SEGM
+    display_name: "AA_Prostate_Segm"
+    order: 8
+    required: false
+    image_required: false
+    completion: *stack
+    identifiers:
+      - *mr
+      - &segm_protocol {field: ProtocolName, constraint: {kind: exact, value: AA_Prostate_Segm}}
+      - {field: SeriesDescription, constraint: {kind: exact, value: AA_Prostate_Segm}}
+
+  - sequence_id: PROSTATE_SEGM_MASK
+    display_name: "AA_Prostate_Segm_MASK"
+    order: 9
+    required: false
+    image_required: false
+    completion: *stack
+    identifiers:
+      - *mr
+      - *segm_protocol
+      - {field: SeriesDescription, constraint: {kind: exact, value: AA_Prostate_Segm_MASK}}
+
+study_rules:
+  min_valid_groups:
+    - rule_id: t2_two_planes
+      group: T2W
+      min_valid_count: 2
+      preferred_sequence_id: T2_AXIAL
+      missing_preferred_severity: warning
+      severity: critical
+      action: "Ověřte dvě vyhovující T2W roviny, přednostně TRA a COR nebo TRA a SAG."
